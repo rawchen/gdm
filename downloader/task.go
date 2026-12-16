@@ -765,6 +765,9 @@ func (t *Task) finish() {
 
 	allDone := t.chunkCount > 0 && t.chunks.countDone() == t.chunkCount
 	failed := t.failureMessage()
+	// 先取实际收到的字节数：大小未知时用它补齐 TotalSize，
+	// 避免持锁状态下 downloadedBytes 与 Snapshot 并发读取 model 产生竞争。
+	downloaded := t.downloadedBytes()
 
 	t.mu.Lock()
 	// 完成与失败都是终态，不再产生传输速度。
@@ -774,9 +777,12 @@ func (t *Task) finish() {
 		t.model.Status = models.StatusDone
 		t.model.FinishedAt = time.Now()
 		t.model.Error = ""
-		if t.model.TotalSize > 0 {
-			t.model.Downloaded = t.model.TotalSize
+		if t.model.TotalSize <= 0 {
+			// 服务端不支持 Range / Content-Length 时，探测阶段拿不到大小，
+			// 下载完成后用实际收到的字节数补齐，列表才能显示文件大小与 100% 进度。
+			t.model.TotalSize = downloaded
 		}
+		t.model.Downloaded = t.model.TotalSize
 	} else {
 		t.state = stateFailed
 		t.model.Status = models.StatusFailed

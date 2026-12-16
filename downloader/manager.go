@@ -182,22 +182,22 @@ func (m *Manager) Add(info *models.FileInfo, opts Options, category, savePath st
 	fileName = UniqueFileName(savePath, fileName)
 
 	model := &models.Task{
-		ID:          newID(),
-		URL:         info.URL,
-		SourceURL:   info.URL,
-		FileName:    fileName,
-		SavePath:    savePath,
-		Category:    category,
-		TotalSize:   info.TotalSize,
-		Status:      models.StatusWaiting,
-		Resumable:   info.Resumable,
-		CreatedAt:   time.Now(),
-		ContentType: info.ContentType,
-		ETag:        info.ETag,
-		TaskLimit:   opts.TaskLimit,
+		ID:             newID(),
+		URL:            info.URL,
+		SourceURL:      info.URL,
+		FileName:       fileName,
+		SavePath:       savePath,
+		Category:       category,
+		TotalSize:      info.TotalSize,
+		Status:         models.StatusWaiting,
+		Resumable:      info.Resumable,
+		CreatedAt:      time.Now(),
+		ContentType:    info.ContentType,
+		ETag:           info.ETag,
+		TaskLimit:      opts.TaskLimit,
 		CompleteAction: opts.CompleteAction,
-		PlaySound:   opts.PlaySound,
-		RemoveOnDone: opts.RemoveOnDone,
+		PlaySound:      opts.PlaySound,
+		RemoveOnDone:   opts.RemoveOnDone,
 	}
 	// 存在二次跳转时改用真实地址下载。
 	//
@@ -419,9 +419,6 @@ func (m *Manager) Load() {
 		}
 		if model.Status == models.StatusRunning || model.Status == models.StatusConnecting {
 			model.Status = models.StatusPaused
-		}
-		if model.Status == models.StatusDone {
-			continue
 		}
 		opts := Options{
 			RequestOptions: RequestOptions{UserAgent: m.cfg.Download.UserAgent},
