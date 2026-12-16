@@ -137,6 +137,10 @@ type Task struct {
 	recvBytes int64
 	// restoredBytes 续传时磁盘上已存在的字节数
 	restoredBytes int64
+	// maxDownloaded 展示过的最大下载字节数。
+	// 暂停时正在下载的分块会写入部分数据但不计入完整块；继续时这些分块会重下，
+	// 重新核算的已下载字节数会小于暂停时的显示值，用历史最大值避免进度回退。
+	maxDownloaded int64
 
 	// failMu 保护 failures
 	failMu   sync.Mutex
@@ -302,14 +306,19 @@ func (t *Task) Snapshot() *models.Task {
 	t.mu.RLock()
 	m := *t.model
 	chunkSize, chunkCount, chunks := t.chunkSize, t.chunkCount, t.chunks
+	segs := t.segs
 	t.mu.RUnlock()
 
-	threads := make([]models.Thread, 0, len(t.segs))
-	for _, s := range t.segs {
+	threads := make([]models.Thread, 0, len(segs))
+	for _, s := range segs {
 		threads = append(threads, s.snapshot())
 	}
 	m.Threads = threads
-	m.Downloaded = t.downloadedBytes()
+	// 运行期进度为 0（例如刚启动软件、任务还未 Start）时，
+	// 保留持久化里已保存的下载进度，确保打开软件即可看到上次进度。
+	if downloaded := t.downloadedBytes(); downloaded > 0 {
+		m.Downloaded = downloaded
+	}
 	m.ChunkSize = chunkSize
 	m.ChunkCount = chunkCount
 	if len(chunks) > 0 {
@@ -324,7 +333,17 @@ func (t *Task) downloadedBytes() int64 {
 	if t.model.TotalSize > 0 && total > t.model.TotalSize {
 		total = t.model.TotalSize
 	}
-	return total
+	// 未完成分块在继续下载时会重下，导致重新核算的字节数暂时变小。
+	// 对外展示取历史最大值，保证进度不回退；实际字节追上后自然继续增长。
+	for {
+		peak := atomic.LoadInt64(&t.maxDownloaded)
+		if total <= peak {
+			return peak
+		}
+		if atomic.CompareAndSwapInt64(&t.maxDownloaded, peak, total) {
+			return total
+		}
+	}
 }
 
 // Restore 恢复持久化的下载进度（用于断点续传）
@@ -338,10 +357,17 @@ func (t *Task) Restore(model *models.Task) {
 		t.restoreBitmap = model.ChunkBitmap
 		t.restoreChunkSize = model.ChunkSize
 		t.restoreChunkCnt = model.ChunkCount
-		return
+	} else {
+		// 旧版本状态：只有每个线程已下载的前缀长度
+		t.restoreLegacy = model.Threads
 	}
-	// 旧版本状态：只有每个线程已下载的前缀长度
-	t.restoreLegacy = model.Threads
+	// 把持久化的进度预置到运行期计数器：任务在 Start 之前
+	// recvBytes/restoredBytes 均为 0，若不预置，启动后的快照会把进度显示成 0。
+	// Start 时会依据分块位图重新核算 restoredBytes，不会造成重复累加。
+	if model.Downloaded > 0 {
+		atomic.StoreInt64(&t.restoredBytes, model.Downloaded)
+		atomic.StoreInt64(&t.maxDownloaded, model.Downloaded)
+	}
 }
 
 // prepare 准备文件与分块
@@ -393,6 +419,7 @@ func (t *Task) resetRestore() {
 	t.restoreChunkCnt = 0
 	t.restoreLegacy = nil
 	t.chunks = nil
+	atomic.StoreInt64(&t.maxDownloaded, 0)
 }
 
 // ensureSegments 初始化工作线程
@@ -629,6 +656,7 @@ func (t *Task) Cancel() {
 	t.state = stateCancel
 	t.model.Status = models.StatusPaused
 	t.model.Speed = 0
+	atomic.StoreInt64(&t.maxDownloaded, 0)
 	cancel := t.cancel
 	t.mu.Unlock()
 	if cancel != nil {

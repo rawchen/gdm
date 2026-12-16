@@ -1,7 +1,7 @@
 import "./style.css";
 import { api, EventsOn, WindowSetTitle } from "./api.js";
 import { state, on, emit, upsertTask, removeTask, taskList, filteredTasks, currentTask, selectedTasks } from "./store.js";
-import { formatSize, formatSpeed, formatTime, statusText, percentOf, remainingText, remainingStatsText, fileIcon, runActionKind, toggleRunText, startActionText } from "./format.js";
+import { formatSize, formatSpeed, formatTime, statusText, percentOf, progressPercentText, remainingText, remainingStatsText, fileIcon, runActionKind, toggleRunText, startActionText } from "./format.js";
 import { initDialogs, openNewTask, openOptions, toast, confirmDialog } from "./dialogs.js";
 import { initDetails, renderDetails, syncDetailsPane, showDetailsPane, setDetailsPaneHidden } from "./details.js";
 import { applyTableLayout } from "./layout.js";
@@ -12,73 +12,154 @@ const $ = (id) => document.getElementById(id);
 /* ============================================================
  * 任务列表渲染
  * ========================================================== */
+// 行元素缓存：taskId -> 行元素。
+// 进度推送是 200ms 一次的高频刷新，若每次刷新都重建 DOM，
+// 鼠标按下与抬起之间行节点会被替换，浏览器会把 click 事件派发到
+// 两者的公共祖先（列表容器），导致单击选中失效、双击动作不触发。
+// 因此这里改为增量更新：行节点保持稳定，只写入真正变化的内容。
+const rowCache = new Map();
+
+// buildRow 创建一行任务（结构只创建一次，之后由 updateRow 增量刷新）
+function buildRow(task) {
+    const row = document.createElement("div");
+    row.className = "trow";
+    row.dataset.id = task.id;
+
+    // 文件名
+    const cFile = document.createElement("div");
+    cFile.className = "c-file";
+    const icon = document.createElement("span");
+    icon.className = "ft-icon";
+    const nameWrap = document.createElement("div");
+    nameWrap.className = "name-wrap";
+    nameWrap.style.minWidth = "0";
+    const name = document.createElement("div");
+    name.className = "fname";
+    const mini = document.createElement("div");
+    mini.className = "mini-progress";
+    const bar = document.createElement("i");
+    mini.appendChild(bar);
+    nameWrap.append(name, mini);
+    cFile.append(icon, nameWrap);
+
+    // 大小
+    const cSize = document.createElement("div");
+    cSize.className = "c-dim c-size";
+
+    // 状态
+    const cStatus = document.createElement("div");
+    cStatus.className = "c-status";
+    const badge = document.createElement("span");
+    badge.className = "badge";
+    cStatus.appendChild(badge);
+
+    // 进度（百分比）
+    const cProgress = document.createElement("div");
+    cProgress.className = "c-dim c-progress";
+
+    // 剩余时间
+    const cRemain = document.createElement("div");
+    cRemain.className = "c-dim c-remain";
+
+    // 速度
+    const cSpeed = document.createElement("div");
+    cSpeed.className = "c-dim c-speed";
+
+    // 最后连接时间
+    const cLast = document.createElement("div");
+    cLast.className = "c-dim c-last";
+
+    row.append(cFile, cSize, cStatus, cProgress, cRemain, cSpeed, cLast);
+    row._parts = {
+        icon,
+        name,
+        bar,
+        size: cSize,
+        badge,
+        progress: cProgress,
+        remain: cRemain,
+        speed: cSpeed,
+        last: cLast,
+    };
+    row._cache = {};
+    return row;
+}
+
+// setText 写入文本：值没变就跳过，避免高频刷新引起无谓的重排
+function setText(el, value) {
+    if (el.textContent !== value) el.textContent = value;
+}
+
+// updateRow 增量刷新一行任务的显示内容
+function updateRow(row, task) {
+    const p = row._parts;
+    const c = row._cache;
+
+    const label = task.fileName || task.url;
+    if (c.label !== label) {
+        c.label = label;
+        setText(p.name, label);
+        p.name.title = label;
+    }
+    if (c.iconName !== task.fileName) {
+        c.iconName = task.fileName;
+        p.icon.innerHTML = fileIcon(task.fileName);
+    }
+    const pct = percentOf(task);
+    if (c.pct !== pct) {
+        c.pct = pct;
+        p.bar.style.width = `${pct}%`;
+    }
+    setText(p.size, task.totalSize > 0 ? formatSize(task.totalSize) : "--");
+    if (c.status !== task.status) {
+        c.status = task.status;
+        p.badge.className = `badge ${task.status}`;
+        setText(p.badge, statusText(task.status));
+    }
+    if (c.error !== task.error) {
+        c.error = task.error;
+        p.badge.title = task.error || "";
+    }
+    setText(p.progress, progressPercentText(task));
+    setText(p.remain, remainingText(task));
+    setText(
+        p.speed,
+        task.status === "done"
+            ? "0 B/s"
+            : task.status === "running"
+                ? formatSpeed(task.speed)
+                : "--"
+    );
+    setText(p.last, formatTime(task.lastConnect));
+    row.classList.toggle("selected", state.selected.has(task.id));
+}
+
 function renderTasks() {
     const list = filteredTasks();
     const container = $("task-list");
-    container.innerHTML = "";
+    const visible = new Set();
+    let prev = null;
 
-    list.forEach((task) => {
-        const row = document.createElement("div");
-        row.className = "trow" + (state.selected.has(task.id) ? " selected" : "");
-        row.dataset.id = task.id;
+    for (const task of list) {
+        visible.add(task.id);
+        let row = rowCache.get(task.id);
+        if (!row) {
+            row = buildRow(task);
+            rowCache.set(task.id, row);
+        }
+        updateRow(row, task);
+        // 保持行的顺序；节点已在正确位置时不移动，避免打断进行中的鼠标交互
+        const expected = prev ? prev.nextSibling : container.firstChild;
+        if (row !== expected) container.insertBefore(row, expected);
+        prev = row;
+    }
 
-        // 文件名
-        const cFile = document.createElement("div");
-        cFile.className = "c-file";
-        const icon = document.createElement("span");
-        icon.className = "ft-icon";
-        icon.innerHTML = fileIcon(task.fileName);
-        const nameWrap = document.createElement("div");
-        nameWrap.className = "name-wrap";
-        nameWrap.style.minWidth = "0";
-        const name = document.createElement("div");
-        name.className = "fname";
-        name.textContent = task.fileName || task.url;
-        name.title = task.fileName || task.url;
-        const mini = document.createElement("div");
-        mini.className = "mini-progress";
-        const bar = document.createElement("i");
-        bar.style.width = `${percentOf(task)}%`;
-        mini.appendChild(bar);
-        nameWrap.append(name, mini);
-        cFile.append(icon, nameWrap);
-
-        // 大小
-        const cSize = document.createElement("div");
-        cSize.className = "c-dim c-size";
-        cSize.textContent = task.totalSize > 0 ? formatSize(task.totalSize) : "--";
-
-        // 状态
-        const cStatus = document.createElement("div");
-        cStatus.className = "c-status";
-        const badge = document.createElement("span");
-        badge.className = `badge ${task.status}`;
-        badge.textContent = statusText(task.status);
-        badge.title = task.error || "";
-        cStatus.appendChild(badge);
-
-        // 剩余时间
-        const cRemain = document.createElement("div");
-        cRemain.className = "c-dim c-remain";
-        cRemain.textContent = remainingText(task);
-
-        // 速度
-        const cSpeed = document.createElement("div");
-        cSpeed.className = "c-dim c-speed";
-        cSpeed.textContent =
-            task.status === "done"
-                ? "0 B/s"
-                : task.status === "running"
-                    ? formatSpeed(task.speed)
-                    : "--";
-
-        // 最后连接时间
-        const cLast = document.createElement("div");
-        cLast.className = "c-dim c-last";
-        cLast.textContent = formatTime(task.lastConnect);
-
-        row.append(cFile, cSize, cStatus, cRemain, cSpeed, cLast);
-        container.appendChild(row);
+    // 移除已经不在列表中的行
+    rowCache.forEach((row, id) => {
+        if (!visible.has(id)) {
+            row.remove();
+            rowCache.delete(id);
+        }
     });
 
     $("empty-hint").classList.toggle("hidden", list.length > 0);
@@ -136,21 +217,20 @@ function toolbarRunTargets() {
 function updateToolbar() {
     const btn = $("tb-toggle-run");
     if (!btn) return;
-    const icon = btn.querySelector(".ic");
     const lbl = btn.querySelector(".lbl");
     const task = toolbarRunTask();
 
     btn.disabled = !task;
     if (!task) {
-        if (icon) icon.textContent = "▶";
+        btn.dataset.run = "play";
         if (lbl) lbl.textContent = "开始";
         return;
     }
     if (runActionKind(task.status) === "pause") {
-        if (icon) icon.textContent = "❚❚";
+        btn.dataset.run = "pause";
         if (lbl) lbl.textContent = "停止";
     } else {
-        if (icon) icon.textContent = "▶";
+        btn.dataset.run = "play";
         if (lbl) lbl.textContent = startActionText(task.status);
     }
 }
@@ -186,10 +266,18 @@ function selectTask(id, evt, opts = {}) {
 /* ============================================================
  * 列表交互：单击选中 / 双击执行动作
  * ========================================================== */
-// 双击判定窗口：同一行两次点击间隔小于该值即视为双击
+// 双击判定窗口：同一行两次点击间隔小于该值即视为双击。
+// 这里只负责「比系统双击间隔更快」的连点；系统间隔（Windows 默认 500ms）
+// 内的连点由浏览器给出的点击次数 detail >= 2 兜底识别，
+// 两者合起来覆盖完整的双击场景。窗口不能过长，
+// 否则两次有意的单击会被误判成双击并误触发暂停/继续。
 const DOUBLE_CLICK_DELAY = 250;
+// 详情抽屉的延迟展开时间：单击后先等一小会儿，确认没有形成双击再展开抽屉。
+// 与双击判定解耦，抽屉出现的快慢不会影响双击是否被识别。
+const DETAILS_OPEN_DELAY = 250;
 let pendingDetails = null; // 待展开详情抽屉的定时器
-let lastRowClick = { id: null, time: 0, x: 0, y: 0 };
+let pressedRowId = null; // mousedown 时按住的行：列表重绘后 click 目标可能丢失
+let lastRowClick = { id: null, time: 0 };
 
 // cancelPendingDetails 取消待展开的详情抽屉（形成双击或点击空白处时）
 function cancelPendingDetails() {
@@ -216,7 +304,7 @@ function openDetailsLater() {
         if (!currentTask()) return;
         showDetailsPane();
         renderDetails();
-    }, DOUBLE_CLICK_DELAY);
+    }, DETAILS_OPEN_DELAY);
 }
 
 // runRowAction 双击任务行按状态执行动作：
@@ -473,17 +561,22 @@ function playBeep() {
 }
 
 async function handleTaskDone(task) {
-    if (task.playSound) playBeep();
-
+    // 完成选项统一来自「设置 → 完成」，对所有任务生效；
+    // 任务对象上遗留的同名字段仅为旧配置兼容，不再参与行为判定。
     const cfg = state.options;
+    const complete = cfg?.complete || {};
+    const action = complete.completeAction || "none";
+
+    if (complete.playSound) playBeep();
+
     try {
-        if (task.completeAction === "openFile") {
+        if (action === "openFile") {
             const path = await api.getTaskFilePath(task.id);
             if (path) await api.openPath(path, false);
-        } else if (task.completeAction === "openFolder") {
+        } else if (action === "openFolder") {
             const path = await api.getTaskFilePath(task.id);
             if (path) await api.openPath(path, true);
-        } else if (task.completeAction === "shutdown") {
+        } else if (action === "shutdown") {
             await api.shutdown();
         }
     } catch (e) {
@@ -493,7 +586,7 @@ async function handleTaskDone(task) {
     if (cfg && cfg.download.showDoneDialog) {
         toast(`下载完成：${task.fileName}`);
     }
-    if (task.removeOnDone) {
+    if (complete.removeOnDone) {
         await api.removeTask(task.id, false);
     }
 }
@@ -544,45 +637,58 @@ function bindMenus() {
 
 function bindTaskList() {
     const list = $("task-list");
-    list.addEventListener("click", (e) => {
+    // mousedown 时记住按住的行：
+    // 行节点可能在按下与抬起之间被替换（任务新增/删除），
+    // 此时 click 的目标会退化成列表容器，需要用这里记录的行兜底
+    list.addEventListener("mousedown", (e) => {
+        if (e.button !== 0) {
+            pressedRowId = null;
+            return;
+        }
         const row = e.target.closest(".trow");
+        pressedRowId = row ? row.dataset.id : null;
+    });
+    list.addEventListener("click", (e) => {
+        const pressed = pressedRowId;
+        pressedRowId = null;
+
+        const row = e.target.closest(".trow");
+        const id = row?.dataset.id || pressed || null;
         const now = Date.now();
         const prev = lastRowClick;
+        // 抽屉是否已展开：要在 selectTaskQuietly 之前取，
+        // 因为选中过程中会临时收起抽屉
+        const paneOpen = $("details-pane").classList.contains("open");
         // 双击判定：
-        // 1) 浏览器给出的点击次数（第二次点击 detail 为 2）
-        // 2) 同一行短时间内的第二次点击（列表重绘会替换行节点，需按 id 与位置比对）
-        const sameSpot = Math.abs((e.clientX || 0) - prev.x) <= 6 && Math.abs((e.clientY || 0) - prev.y) <= 6;
-        const withinWindow = now - prev.time < DOUBLE_CLICK_DELAY;
+        // 1) 浏览器给出的点击次数 detail >= 2：按系统双击间隔识别出的第二次点击
+        //    （用户在系统里把双击间隔调大时也能正确识别）
+        // 2) 判定窗口内再次点击同一行：覆盖比系统间隔更快的连点
+        //    （行节点可能被重建，按 id 比对而不是按节点比对）
         const isDouble =
-            e.detail >= 2 ||
-            (prev.id && withinWindow && (row?.dataset.id === prev.id || (!row && sameSpot)));
+            !!id &&
+            (e.detail >= 2 ||
+                (!!prev.id && prev.id === id && now - prev.time < DOUBLE_CLICK_DELAY));
 
-        if (!row) {
-            if (isDouble) {
-                // 双击的第二次点击落在空白处（列表重绘所致）：忽略，不取消选中
-                lastRowClick = { id: null, time: 0, x: 0, y: 0 };
-                return;
-            }
+        if (!id) {
             // 点击列表空白处：取消任务选中并收起详情抽屉
             cancelPendingDetails();
-            lastRowClick = { id: null, time: now, x: e.clientX || 0, y: e.clientY || 0 };
+            lastRowClick = { id: null, time: 0 };
             clearSelection();
             return;
         }
 
-        const id = row.dataset.id;
-        lastRowClick = { id, time: now, x: e.clientX || 0, y: e.clientY || 0 };
+        lastRowClick = { id, time: now };
         cancelPendingDetails();
 
         if (isDouble) {
             // 双击：不展开详情抽屉，按任务状态直接执行动作
-            lastRowClick = { id: null, time: 0, x: 0, y: 0 }; // 重置，避免第三次点击再次触发
+            lastRowClick = { id: null, time: 0 }; // 重置，避免第三次点击再次触发
             selectTaskQuietly(id, e);
             setDetailsPaneHidden(true);
             runRowAction(id);
             return;
         }
-        if ($("details-pane").classList.contains("open")) {
+        if (paneOpen) {
             // 抽屉已展开：立即切换详情内容
             selectTask(id, e);
             return;
@@ -593,6 +699,7 @@ function bindTaskList() {
     });
     list.addEventListener("contextmenu", (e) => {
         const row = e.target.closest(".trow");
+        pressedRowId = null;
         if (!row) return;
         e.preventDefault();
         if (!state.selected.has(row.dataset.id)) {

@@ -3,10 +3,11 @@ package autostart
 import (
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
+
+	"GDM/hiddenexec"
 )
 
 const (
@@ -33,7 +34,7 @@ func Set(enabled bool) error {
 func IsEnabled() bool {
 	switch runtime.GOOS {
 	case "windows":
-		out, err := exec.Command("reg", "query",
+		out, err := hiddenexec.Command("reg", "query",
 			`HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, "/v", appName).Output()
 		return err == nil && strings.Contains(string(out), appName)
 	case "darwin":
@@ -61,7 +62,7 @@ func executablePath() (string, error) {
 func setWindows(enabled bool) error {
 	key := `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`
 	if !enabled {
-		out, _ := exec.Command("reg", "delete", key, "/v", appName, "/f").CombinedOutput()
+		out, _ := hiddenexec.Command("reg", "delete", key, "/v", appName, "/f").CombinedOutput()
 		if strings.Contains(string(out), "找不到") || strings.Contains(string(out), "ERROR") {
 			return nil // 本来就没有注册
 		}
@@ -71,7 +72,7 @@ func setWindows(enabled bool) error {
 	if err != nil {
 		return err
 	}
-	cmd := exec.Command("reg", "add", key, "/v", appName, "/t", "REG_SZ", "/d", exe, "/f")
+	cmd := hiddenexec.Command("reg", "add", key, "/v", appName, "/t", "REG_SZ", "/d", exe, "/f")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("设置开机自启失败: %s", strings.TrimSpace(string(out)))
 	}
@@ -81,7 +82,7 @@ func setWindows(enabled bool) error {
 func setDarwin(enabled bool) error {
 	path := darwinPlistPath()
 	if !enabled {
-		_ = exec.Command("launchctl", "unload", path).Run()
+		_ = hiddenexec.Command("launchctl", "unload", path).Run()
 		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
 			return err
 		}
@@ -109,8 +110,8 @@ func setDarwin(enabled bool) error {
 	if err := os.WriteFile(path, []byte(plist), 0o644); err != nil {
 		return err
 	}
-	_ = exec.Command("launchctl", "unload", path).Run()
-	_ = exec.Command("launchctl", "load", path).Run()
+	_ = hiddenexec.Command("launchctl", "unload", path).Run()
+	_ = hiddenexec.Command("launchctl", "load", path).Run()
 	return nil
 }
 

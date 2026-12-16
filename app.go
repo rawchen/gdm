@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"os/exec"
 	"runtime"
 	"strings"
 	"sync"
@@ -15,6 +14,7 @@ import (
 	"GDM/autostart"
 	"GDM/config"
 	"GDM/downloader"
+	"GDM/hiddenexec"
 	"GDM/models"
 	"GDM/store"
 )
@@ -117,9 +117,9 @@ func (a *App) AddTask(req models.TaskRequest) (*models.Task, error) {
 		Threads:        threads,
 		ChunkSize:      a.cfg.Download.ChunkSize,
 		TaskLimit:      req.TaskLimit,
-		CompleteAction: req.CompleteAction,
-		PlaySound:      req.PlaySound,
-		RemoveOnDone:   req.RemoveOnDone,
+		CompleteAction: a.cfg.Complete.CompleteAction,
+		PlaySound:      a.cfg.Complete.PlaySound,
+		RemoveOnDone:   a.cfg.Complete.RemoveOnDone,
 	}
 	task, err := a.manager.Add(&req.Info, opts, req.Category, req.SavePath)
 	if err != nil {
@@ -190,18 +190,6 @@ func (a *App) SetGlobalLimit(rate int64) {
 	_ = a.cfg.Save()
 }
 
-// UpdateTaskOptions 更新任务完成后的行为
-func (a *App) UpdateTaskOptions(id, completeAction string, playSound, removeOnDone bool) error {
-	opts, ok := a.manager.TaskOptions(id)
-	if !ok {
-		return fmt.Errorf("任务不存在")
-	}
-	opts.CompleteAction = completeAction
-	opts.PlaySound = playSound
-	opts.RemoveOnDone = removeOnDone
-	return a.manager.SetTaskOptions(id, opts)
-}
-
 // GetTaskFilePath 获取任务保存的文件路径
 func (a *App) GetTaskFilePath(id string) string {
 	return a.manager.TaskFilePath(id)
@@ -260,6 +248,7 @@ func (a *App) SaveOptions(cfg *config.Config) error {
 	if cfg.Download.UserAgent == "" {
 		cfg.Download.UserAgent = config.DefaultUA
 	}
+	cfg.Complete.CompleteAction = config.NormalizeCompleteAction(cfg.Complete.CompleteAction)
 	if err := a.cfg.Apply(cfg); err != nil {
 		return err
 	}
@@ -313,19 +302,19 @@ func (a *App) OpenPath(path string, reveal bool) error {
 	switch runtime.GOOS {
 	case "windows":
 		if reveal {
-			return exec.Command("explorer", "/select,", path).Start()
+			return hiddenexec.Command("explorer", "/select,", path).Start()
 		}
-		return exec.Command("cmd", "/c", "start", "", path).Start()
+		return hiddenexec.Command("explorer", path).Start()
 	case "darwin":
 		if reveal {
-			return exec.Command("open", "-R", path).Start()
+			return hiddenexec.Command("open", "-R", path).Start()
 		}
-		return exec.Command("open", path).Start()
+		return hiddenexec.Command("open", path).Start()
 	default:
 		if reveal {
-			return exec.Command("xdg-open", filepathDir(path)).Start()
+			return hiddenexec.Command("xdg-open", filepathDir(path)).Start()
 		}
-		return exec.Command("xdg-open", path).Start()
+		return hiddenexec.Command("xdg-open", path).Start()
 	}
 }
 
@@ -341,11 +330,11 @@ func filepathDir(p string) string {
 func (a *App) Shutdown() error {
 	switch runtime.GOOS {
 	case "windows":
-		return exec.Command("shutdown", "/s", "/t", "30").Start()
+		return hiddenexec.Command("shutdown", "/s", "/t", "30").Start()
 	case "darwin":
-		return exec.Command("osascript", "-e", "tell app \"System Events\" to shut down").Start()
+		return hiddenexec.Command("osascript", "-e", "tell app \"System Events\" to shut down").Start()
 	default:
-		return exec.Command("shutdown", "-h", "now").Start()
+		return hiddenexec.Command("shutdown", "-h", "now").Start()
 	}
 }
 

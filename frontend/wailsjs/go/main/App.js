@@ -133,7 +133,3 @@ export function StartTask(arg1) {
 export function StopClipboardMonitor() {
   return window['go']['main']['App']['StopClipboardMonitor']();
 }
-
-export function UpdateTaskOptions(arg1, arg2, arg3, arg4) {
-  return window['go']['main']['App']['UpdateTaskOptions'](arg1, arg2, arg3, arg4);
-}

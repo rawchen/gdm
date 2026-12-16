@@ -1,6 +1,6 @@
 import { state, currentTask, on } from "./store.js";
 import { api } from "./api.js";
-import { confirmDialog } from "./dialogs.js";
+import { confirmDialog, toast } from "./dialogs.js";
 import {
     formatSize,
     formatSpeed,
@@ -27,11 +27,15 @@ export function initDetails() {
         });
     });
 
+    const syncThreadsToggle = () => {
+        $("threads-box").classList.toggle("hidden", !state.showThreads);
+        $("btn-toggle-threads").textContent = state.showThreads ? "隐藏线程细节" : "显示线程细节";
+    };
     $("btn-toggle-threads").addEventListener("click", () => {
         state.showThreads = !state.showThreads;
-        $("threads-box").classList.toggle("hidden", !state.showThreads);
-        $("btn-toggle-threads").textContent = state.showThreads ? "隐藏细节" : "显示细节";
+        syncThreadsToggle();
     });
+    syncThreadsToggle();
 
     $("btn-toggle-run").addEventListener("click", async () => {
         const task = currentTask();
@@ -65,46 +69,75 @@ export function initDetails() {
         }
     });
 
+    // 单任务限速：只作用于当前选中的任务；
+    // 全局限速在「设置 → 下载」中配置，保存后对所有任务生效。
     $("btn-apply-limit").addEventListener("click", async () => {
         const task = currentTask();
-        const globalOn = $("global-limit-enabled").checked;
-        const globalValue = parseInt($("global-limit-value").value || "0", 10) || 0;
+        if (!task) return;
         try {
-            if (globalOn) {
-                await api.setGlobalLimit(globalValue * 1024);
-            } else {
-                await api.setGlobalLimit(0);
-            }
-            if (task) {
-                const taskOn = $("task-limit-enabled").checked;
-                const taskValue = parseInt($("task-limit-value").value || "0", 10) || 0;
-                await api.setTaskLimit(task.id, taskOn ? taskValue * 1024 : 0);
-            }
+            const taskOn = $("task-limit-enabled").checked;
+            const taskValue = parseInt($("task-limit-value").value || "0", 10) || 0;
+            await api.setTaskLimit(task.id, taskOn ? taskValue * 1024 : 0);
         } catch (e) {
             console.error(e);
         }
     });
 
-    $("btn-apply-complete").addEventListener("click", async () => {
-        const task = currentTask();
-        if (!task) return;
-        try {
-            await api.updateTaskOptions(
-                task.id,
-                $("complete-action").value,
-                $("complete-sound").checked,
-                $("complete-remove").checked
-            );
-        } catch (e) {
-            console.error(e);
-        }
-    });
+    // 链接 / 来源：单击复制整条地址
+    bindCopyLink($("d-url"));
+    bindCopyLink($("d-source"));
 
     on("task:update", renderDetails);
     on("task:done", renderDetails);
     on("task:removed", renderDetails);
     on("task:reload", renderDetails);
     on("selection:change", renderDetails);
+}
+
+// copyText 复制文本到剪贴板：
+// 优先使用 Clipboard API（WebView2 / Chromium 内核支持），
+// 不可用时回退到隐藏 textarea + execCommand
+async function copyText(text) {
+    try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+            await navigator.clipboard.writeText(text);
+            return true;
+        }
+    } catch (e) {
+        /* 回退到 execCommand */
+    }
+    try {
+        const ta = document.createElement("textarea");
+        ta.value = text;
+        ta.setAttribute("readonly", "");
+        ta.style.position = "fixed";
+        ta.style.left = "-9999px";
+        document.body.appendChild(ta);
+        ta.select();
+        const ok = document.execCommand("copy");
+        ta.remove();
+        return !!ok;
+    } catch (e) {
+        return false;
+    }
+}
+
+// bindCopyLink 让链接 / 来源支持单击复制
+function bindCopyLink(el) {
+    if (!el) return;
+    el.addEventListener("click", async () => {
+        const text = (el.textContent || "").trim();
+        // 占位符（没有选中任务）不复制
+        if (!text || text === "--") return;
+        const ok = await copyText(text);
+        if (!ok) {
+            toast("复制失败，请手动选择复制", true);
+            return;
+        }
+        el.classList.add("copied");
+        toast("链接已复制到剪贴板");
+        setTimeout(() => el.classList.remove("copied"), 1200);
+    });
 }
 
 export function renderDetails() {
@@ -115,7 +148,9 @@ export function renderDetails() {
     if (!task) {
         titleEl.textContent = "下载详情";
         $("d-url").textContent = "--";
+        $("d-url").title = "";
         $("d-source").textContent = "--";
+        $("d-source").title = "";
         $("d-status").textContent = "--";
         $("d-size").textContent = "--";
         $("d-downloaded").textContent = "--";
@@ -137,8 +172,10 @@ export function renderDetails() {
 
     titleEl.textContent = task.fileName || task.url;
     $("d-url").textContent = task.url;
+    $("d-url").title = task.url;
     // 来源：用户提交的原始链接（下载链接存在二次跳转时，链接显示的是真实地址）
     $("d-source").textContent = task.sourceUrl || task.url;
+    $("d-source").title = task.sourceUrl;
     $("d-status").textContent = statusText(task.status);
     $("d-size").textContent = task.totalSize > 0 ? formatSize(task.totalSize) : "未知";
     $("d-downloaded").textContent =
@@ -172,9 +209,6 @@ export function renderDetails() {
     });
 
     if (changed) {
-        $("complete-action").value = task.completeAction || "none";
-        $("complete-sound").checked = !!task.playSound;
-        $("complete-remove").checked = !!task.removeOnDone;
         $("task-limit-enabled").checked = !!task.taskLimit;
         $("task-limit-value").value = task.taskLimit ? Math.round(task.taskLimit / 1024) : 0;
     }

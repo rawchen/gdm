@@ -58,8 +58,15 @@ type DownloadConfig struct {
 	ShowDoneDialog  bool   `json:"showDoneDialog"`
 	UserAgent       string `json:"userAgent"`
 	SavePath        string `json:"savePath"`
-	AutoCategory   bool   `json:"autoCategory"`
-	ChunkSize       int64 `json:"chunkSize"`
+	AutoCategory    bool   `json:"autoCategory"`
+	ChunkSize       int64  `json:"chunkSize"`
+}
+
+// CompleteConfig 下载完成选项（全局，对所有任务生效）
+type CompleteConfig struct {
+	CompleteAction string `json:"completeAction"` // none/openFile/openFolder/shutdown
+	PlaySound      bool   `json:"playSound"`
+	RemoveOnDone   bool   `json:"removeOnDone"`
 }
 
 // Config 应用配置
@@ -67,6 +74,7 @@ type Config struct {
 	General    GeneralConfig    `json:"general"`
 	Connection ConnectionConfig `json:"connection"`
 	Download   DownloadConfig   `json:"download"`
+	Complete   CompleteConfig   `json:"complete"`
 	Proxy      ProxyConfig      `json:"proxy"`
 
 	path string
@@ -86,7 +94,7 @@ func Default() *Config {
 			Theme:            ThemeDark,
 		},
 		Connection: ConnectionConfig{
-			DefaultThreads: 16,
+			DefaultThreads: 8,
 			GlobalLimit:    0,
 			ConnectTimeout: 30,
 			RetryTimes:     3,
@@ -100,7 +108,12 @@ func Default() *Config {
 			AutoCategory:    false,
 			ChunkSize:       4 * 1024 * 1024,
 		},
-		Proxy: ProxyConfig{Type: ProxyNone},
+		Complete: CompleteConfig{
+			CompleteAction: "none",
+			PlaySound:      false,
+			RemoveOnDone:   false,
+		},
+		Proxy: ProxyConfig{Type: ProxySystem},
 	}
 }
 
@@ -170,9 +183,32 @@ func Load() (*Config, error) {
 	if c.Download.UserAgent == "" {
 		c.Download.UserAgent = DefaultUA
 	}
+	// 旧配置文件里没有 complete 段，完成动作回退为「无操作」
+	c.Complete.CompleteAction = NormalizeCompleteAction(c.Complete.CompleteAction)
 	// 旧配置文件里没有 theme 字段，解析后为空串，统一回退到暗黑主题
 	c.General.Theme = NormalizeTheme(c.General.Theme)
+	// 旧配置文件里没有 proxy 字段（或 type 为空），统一回退到系统代理
+	c.Proxy.Type = NormalizeProxyType(c.Proxy.Type)
 	return c, nil
+}
+
+// NormalizeProxyType 归一化代理类型，非法值一律回退到系统代理
+func NormalizeProxyType(t string) string {
+	switch t {
+	case ProxyNone, ProxySystem, ProxyManual:
+		return t
+	}
+	return ProxySystem
+}
+
+// NormalizeCompleteAction 归一化完成动作，非法值一律回退到「无操作」
+func NormalizeCompleteAction(action string) string {
+	switch action {
+	case "openFile", "openFolder", "shutdown":
+		return action
+	default:
+		return "none"
+	}
 }
 
 // NormalizeTheme 归一化主题名称，非法值一律回退到暗黑主题
@@ -213,6 +249,7 @@ func (c *Config) Apply(other *Config) error {
 	c.General = other.General
 	c.Connection = other.Connection
 	c.Download = other.Download
+	c.Complete = other.Complete
 	c.Proxy = other.Proxy
 	return c.Save()
 }

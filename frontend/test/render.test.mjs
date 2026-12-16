@@ -12,6 +12,7 @@ const tasks = [
     {
         id: "1",
         url: "https://example.com/big.zip",
+        sourceUrl: "https://example.com/share/big.zip",
         fileName: "big.zip",
         savePath: "C:/Downloads",
         category: "常规",
@@ -86,7 +87,8 @@ const options = {
         autoCategory: false,
         chunkSize: 4194304,
     },
-    proxy: { type: "none", protocol: "http", host: "", port: 0, username: "", password: "" },
+    complete: { completeAction: "none", playSound: false, removeOnDone: false },
+    proxy: { type: "system", protocol: "http", host: "", port: 0, username: "", password: "" },
 };
 
 const calls = [];
@@ -115,7 +117,6 @@ const app = {
     ResolveDownloadPath: async (dir, name) => (dir ? `${dir}/${name}` : name),
     SetTaskLimit: record("SetTaskLimit"),
     SetGlobalLimit: record("SetGlobalLimit"),
-    UpdateTaskOptions: record("UpdateTaskOptions"),
     SaveOptions: record("SaveOptions"),
     SetTheme: record("SetTheme"),
     SelectDirectory: async () => "C:/Users/test/Downloads",
@@ -155,6 +156,17 @@ window.runtime = {
 window.HTMLMediaElement = class {};
 window.AudioContext = undefined;
 
+// 剪贴板桩：记录复制内容，用于校验「单击链接复制」
+const copied = [];
+Object.defineProperty(window.navigator, "clipboard", {
+    value: {
+        writeText: async (text) => {
+            copied.push(text);
+        },
+    },
+    configurable: true,
+});
+
 const result = await build({
     entryPoints: [resolve(root, "src/main.js")],
     bundle: true,
@@ -188,6 +200,22 @@ check(rows[0].textContent.includes("1.5 MB/s"), `第一行应显示速度，实�
 check(rows[1].textContent.includes("已完成"), "第二行状态应为 已完成");
 check(rows[1].textContent.includes("0 B/s"), "已完成任务的速度应显示 0 B/s");
 check(rows[2].textContent.includes("已暂停"), "第三行状态应为 已暂停");
+
+// 进度列：显示百分比
+check($(".thead .th.progress") !== null, "表头应包含「进度」列");
+check($$("#task-list .trow .c-progress").length === 3, "每行都应有进度单元格");
+check(
+    rows[0].querySelector(".c-progress").textContent === "50%",
+    `第一行进度应为 50%，实际 "${rows[0].querySelector(".c-progress").textContent}"`
+);
+check(
+    rows[2].querySelector(".c-progress").textContent === "50%",
+    `第三行进度应为 50%，实际 "${rows[2].querySelector(".c-progress").textContent}"`
+);
+check(
+    rows[1].querySelector(".c-progress").textContent === "--",
+    "大小未知的任务进度应显示占位符"
+);
 
 // 统计栏
 check($("#stat-total").textContent === "3", "任务总数应为 3");
@@ -226,6 +254,23 @@ check($("#d-percent").textContent === "50.0%", `进度百分比错误: ${$("#d-p
 check($("#btn-toggle-run").textContent === "暂停", "运行中任务按钮应为 暂停");
 check(!$("#btn-toggle-run").disabled && !$("#btn-toggle-run").classList.contains("hidden"), "运行中任务按钮应显示且可点击");
 check($$("#threads-body tr").length === 2, "线程列表应渲染 2 行");
+
+// 详情抽屉：链接 / 来源支持单击复制
+await clickRow(0);
+check($("#d-url").textContent === "https://example.com/big.zip", "详情应显示链接");
+check($("#d-source").textContent === "https://example.com/share/big.zip", "详情应显示来源链接");
+$("#d-url").dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+await new Promise((r) => setTimeout(r, 30));
+check(
+    copied.includes("https://example.com/big.zip"),
+    `单击链接应复制链接地址，实际 ${JSON.stringify(copied)}`
+);
+$("#d-source").dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+await new Promise((r) => setTimeout(r, 30));
+check(
+    copied.includes("https://example.com/share/big.zip"),
+    `单击来源应复制来源地址，实际 ${JSON.stringify(copied)}`
+);
 
 // 选择任务后详情联动
 await clickRow(1);
@@ -383,6 +428,25 @@ check($("#modal-options").classList.contains("open"), "设置弹窗应打开");
 check($("#opt-threads").value === "8", `默认线程数应回填为 8，实际 ${$("#opt-threads").value}`);
 check($("#opt-save-path").value === "C:/Users/test/Downloads", "保存位置应回填");
 
+// 完成选项：全局设置在「设置 → 完成」，任务详情不再单独配置
+check($("#opt-tabs [data-otab='complete']") !== null, "设置弹窗应包含「完成」Tab");
+check($("#opt-complete-action").closest('[data-opage="complete"]') !== null, "完成动作应位于「完成」页");
+check($("#opt-complete-action").value === "none", "完成动作应回填为默认值");
+check($("#detail-tabs [data-tab='complete']") === null, "任务详情不应再有「下载完成选项」Tab");
+check($(".tab-page[data-page='complete']") === null, "任务详情不应再有完成选项页面");
+
+// 限速归位：全局限速在「设置 → 下载」，单任务限速在任务详情
+check(
+    $("#opt-global-limit").closest('[data-opage="download"]') !== null,
+    "全局限速应位于设置弹窗的「下载」页",
+);
+check(
+    $("#opt-global-limit").closest('[data-opage="connection"]') === null,
+    "「连接」页不应再包含全局限速",
+);
+check($("#global-limit-enabled") === null, "任务详情不应再包含全局限速开关");
+check($("#task-limit-enabled") !== null, "任务详情应保留单任务限速开关");
+
 // 工具栏只有「设置」入口，没有主题切换按钮
 check(
     $('[data-action="toggle-theme"]') === null,
@@ -403,12 +467,21 @@ check(
     window.document.documentElement.classList.contains("light"),
     "打开白天模式开关后应切换到白天模式"
 );
+$("#opt-complete-action").value = "openFolder";
+$("#opt-complete-sound").checked = true;
+$("#opt-complete-remove").checked = true;
 $("#opt-ok").dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
 await new Promise((r) => setTimeout(r, 60));
 const savedCfg = calls.filter((c) => c.name === "SaveOptions").pop();
 check(
     savedCfg && savedCfg.args[0].general.theme === "light",
     "保存设置后配置里的主题应为 light"
+);
+check(
+    savedCfg?.args[0]?.complete?.completeAction === "openFolder" &&
+        savedCfg.args[0].complete.playSound === true &&
+        savedCfg.args[0].complete.removeOnDone === true,
+    "保存设置后完成选项应写入全局配置的 complete 段"
 );
 check(!$("#modal-options").classList.contains("open"), "保存后设置弹窗应关闭");
 
@@ -445,6 +518,33 @@ check(!$("#details-pane").classList.contains("open"), "双击任务行不应展�
 // 双击后再单击任务项，详情抽屉仍可正常展开
 await clickRow(0);
 check($("#details-pane").classList.contains("open"), "双击后再单击任务项应展开详情抽屉");
+
+// 列表刷新不应重建行节点：
+// 重建会让鼠标按下与抬起之间的行节点被替换，click 事件的目标退化成列表容器，
+// 单击选中失效、双击动作不触发
+const rowBefore = $$("#task-list .trow")[0];
+await clickRow(0);
+check(rowBefore === $$("#task-list .trow")[0], "列表刷新不应重建行节点");
+
+// 行节点在按下与抬起之间丢失时（click 目标退化为列表容器），
+// 应按 mousedown 记录的行完成选中，而不是当成点击空白处取消选中
+const pressedRow = $$("#task-list .trow")[1];
+pressedRow.dispatchEvent(new window.MouseEvent("mousedown", { bubbles: true, button: 0 }));
+$("#task-list").dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+await new Promise((r) => setTimeout(r, 30));
+check($$("#task-list .trow.selected").length === 1, "行节点丢失时点击仍应选中该行");
+check($("#d-url").textContent === "https://example.com/movie.mp4", "应选中鼠标按下的那一行");
+
+// 双击：两次点击之间行节点被替换（第二次 click 目标退化为列表容器）时，动作仍应触发
+const beforePause3 = countCalls("PauseTask");
+const dblRow = $$("#task-list .trow")[0];
+dblRow.dispatchEvent(new window.MouseEvent("mousedown", { bubbles: true, button: 0 }));
+dblRow.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+await new Promise((r) => setTimeout(r, 20));
+dblRow.dispatchEvent(new window.MouseEvent("mousedown", { bubbles: true, button: 0 }));
+$("#task-list").dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+await new Promise((r) => setTimeout(r, 60));
+check(countCalls("PauseTask") === beforePause3 + 1, "第二次点击落在列表容器上时双击动作仍应触发");
 
 if (failures.length) {
     console.error("前端渲染测试失败:");

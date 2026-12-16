@@ -18,8 +18,6 @@ export const api = {
     clearAll: (deleteFiles) => App.ClearAll(deleteFiles),
     setTaskLimit: (id, rate) => App.SetTaskLimit(id, rate),
     setGlobalLimit: (rate) => App.SetGlobalLimit(rate),
-    updateTaskOptions: (id, action, sound, remove) =>
-        App.UpdateTaskOptions(id, action, sound, remove),
     getTaskFilePath: (id) => App.GetTaskFilePath(id),
     getOptions: () => App.GetOptions(),
     getSystemProxy: () => App.GetSystemProxy(),

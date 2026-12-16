@@ -6,7 +6,7 @@ export const state = {
     filter: "all",
     currentId: null,
     options: null,
-    showThreads: false,
+    showThreads: true, // 线程细节默认展开
     detailsPaneHidden: false, // 用户主动隐藏详情面板
     pending: null, // 新建任务探测结果
 };

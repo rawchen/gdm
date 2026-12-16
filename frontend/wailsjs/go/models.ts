@@ -1,5 +1,21 @@
 export namespace config {
 	
+	export class CompleteConfig {
+	    completeAction: string;
+	    playSound: boolean;
+	    removeOnDone: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new CompleteConfig(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.completeAction = source["completeAction"];
+	        this.playSound = source["playSound"];
+	        this.removeOnDone = source["removeOnDone"];
+	    }
+	}
 	export class ProxyConfig {
 	    type: string;
 	    protocol: string;
@@ -88,6 +104,7 @@ export namespace config {
 	    general: GeneralConfig;
 	    connection: ConnectionConfig;
 	    download: DownloadConfig;
+	    complete: CompleteConfig;
 	    proxy: ProxyConfig;
 	
 	    static createFrom(source: any = {}) {
@@ -99,6 +116,7 @@ export namespace config {
 	        this.general = this.convertValues(source["general"], GeneralConfig);
 	        this.connection = this.convertValues(source["connection"], ConnectionConfig);
 	        this.download = this.convertValues(source["download"], DownloadConfig);
+	        this.complete = this.convertValues(source["complete"], CompleteConfig);
 	        this.proxy = this.convertValues(source["proxy"], ProxyConfig);
 	    }
 	

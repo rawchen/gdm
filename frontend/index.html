@@ -69,14 +69,14 @@
 
     <!-- ============ 工具栏 ============ -->
     <div class="toolbar">
-        <button class="tb-btn primary" data-action="new-task"><span class="ic">＋</span>新建任务</button>
-        <button class="tb-btn" data-action="task-toggle-run" id="tb-toggle-run"><span class="ic">▶</span><span class="lbl">开始</span></button>
+        <button class="tb-btn primary" data-action="new-task"><span class="ic"><svg class="ic-add" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg></span>新建任务</button>
+        <button class="tb-btn" data-action="task-toggle-run" id="tb-toggle-run" data-run="play"><span class="ic"><svg class="ic-play" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M7 4.8 19 12 7 19.2Z" fill="currentColor" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg><svg class="ic-pause" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="6" y="4.5" width="4.2" height="15" rx="1.2" fill="currentColor"/><rect x="13.8" y="4.5" width="4.2" height="15" rx="1.2" fill="currentColor"/></svg></span><span class="lbl">开始</span></button>
         <span class="tb-sep"></span>
-        <button class="tb-btn" data-action="start-all"><span class="ic">▶</span>开始全部</button>
-        <button class="tb-btn" data-action="pause-all"><span class="ic">❚❚</span>停止全部</button>
-        <button class="tb-btn" data-action="task-remove-all"><span class="ic">🗑</span>删除全部</button>
+        <button class="tb-btn" data-action="start-all"><span class="ic"><svg class="ic-play" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M7 4.8 19 12 7 19.2Z" fill="currentColor" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg></span>开始全部</button>
+        <button class="tb-btn" data-action="pause-all"><span class="ic"><svg class="ic-pause" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="6" y="4.5" width="4.2" height="15" rx="1.2" fill="currentColor"/><rect x="13.8" y="4.5" width="4.2" height="15" rx="1.2" fill="currentColor"/></svg></span>停止全部</button>
+        <button class="tb-btn" data-action="task-remove-all"><span class="ic"><svg class="ic-delete" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6M10 11v5M14 11v5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span>删除全部</button>
         <span class="tb-sep"></span>
-        <button class="tb-btn" data-action="options"><span class="ic">⚙</span>设置</button>
+        <button class="tb-btn" data-action="options"><span class="ic"><svg class="ic-settings" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58c.18-.14.23-.41.12-.61l-1.92-3.32c-.12-.22-.37-.29-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54c-.04-.24-.24-.41-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58c-.18.14-.23.41-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .43-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.11-.21.06-.48-.12-.61l-2.03-1.58zM12 15.6a3.6 3.6 0 1 1 0-7.2 3.6 3.6 0 0 1 0 7.2z" fill="currentColor"/></svg></span>设置</button>
         <div class="tb-spacer"></div>
         <div class="tb-stat">
             <span id="stat-total">0</span> 个任务 ·
@@ -102,6 +102,7 @@
                     <div class="th file">文件名</div>
                     <div class="th size">大小</div>
                     <div class="th status">状态</div>
+                    <div class="th progress">进度</div>
                     <div class="th remain">剩余时间</div>
                     <div class="th speed">传输速度</div>
                     <div class="th last">最后连接时间</div>
@@ -123,7 +124,6 @@
             <div class="tabs" id="detail-tabs">
                 <button class="tab active" data-tab="status">下载状态</button>
                 <button class="tab" data-tab="speed">速度限制</button>
-                <button class="tab" data-tab="complete">下载完成选项</button>
             </div>
 
             <!-- Tab 1 下载状态 -->
@@ -143,12 +143,12 @@
                     <div class="progress-text" id="d-percent">0%</div>
                 </div>
                 <div class="btn-row">
-                    <button class="btn" id="btn-toggle-threads">显示细节</button>
+                    <button class="btn" id="btn-toggle-threads">隐藏线程细节</button>
                     <div class="btn-spacer"></div>
                     <button class="btn primary" id="btn-toggle-run">开始</button>
                     <button class="btn danger hidden" id="btn-cancel-task">取消</button>
                 </div>
-                <div class="threads hidden" id="threads-box">
+                <div class="threads" id="threads-box">
                     <table class="threads-table">
                         <thead><tr><th>线程号</th><th>已经下载</th><th>信息</th></tr></thead>
                         <tbody id="threads-body"></tbody>
@@ -156,16 +156,8 @@
                 </div>
             </div>
 
-            <!-- Tab 2 速度限制 -->
+            <!-- Tab 2 速度限制（仅单任务限速，全局限速在「设置 → 下载」中配置） -->
             <div class="tab-page" data-page="speed">
-                <div class="setting-row">
-                    <label class="switch"><input type="checkbox" id="global-limit-enabled"/><span></span>全局限速</label>
-                    <div class="limit-input">
-                        <input type="number" id="global-limit-value" min="0" step="1" value="0"/>
-                        <span class="unit">KB/s</span>
-                    </div>
-                </div>
-                <p class="hint">全局限速对所有下载任务生效，限速通过令牌桶算法实现。</p>
                 <div class="setting-row">
                     <label class="switch"><input type="checkbox" id="task-limit-enabled"/><span></span>单任务限速</label>
                     <div class="limit-input">
@@ -173,35 +165,13 @@
                         <span class="unit">KB/s</span>
                     </div>
                 </div>
-                <p class="hint">单任务限速仅对当前选中的任务生效。</p>
+                <p class="hint">单任务限速仅对当前选中的任务生效；全局限速请在「设置 → 下载」中调整。</p>
                 <div class="btn-row">
                     <div class="btn-spacer"></div>
                     <button class="btn primary" id="btn-apply-limit">应用</button>
                 </div>
             </div>
 
-            <!-- Tab 3 下载完成选项 -->
-            <div class="tab-page" data-page="complete">
-                <div class="setting-row column">
-                    <label>完成后</label>
-                    <select id="complete-action">
-                        <option value="none">无操作</option>
-                        <option value="openFile">打开文件</option>
-                        <option value="openFolder">打开所在文件夹</option>
-                        <option value="shutdown">关机</option>
-                    </select>
-                </div>
-                <div class="setting-row">
-                    <label class="switch"><input type="checkbox" id="complete-sound"/><span></span>完成后播放提示音</label>
-                </div>
-                <div class="setting-row">
-                    <label class="switch"><input type="checkbox" id="complete-remove"/><span></span>完成后从列表移除</label>
-                </div>
-                <div class="btn-row">
-                    <div class="btn-spacer"></div>
-                    <button class="btn primary" id="btn-apply-complete">应用</button>
-                </div>
-            </div>
         </section>
     </div>
 
@@ -273,6 +243,7 @@
                 <button class="tab active" data-otab="general">常规</button>
                 <button class="tab" data-otab="connection">连接</button>
                 <button class="tab" data-otab="download">下载</button>
+                <button class="tab" data-otab="complete">完成</button>
                 <button class="tab" data-otab="proxy">代理</button>
             </div>
 
@@ -286,8 +257,6 @@
             <div class="opt-page" data-opage="connection">
                 <label class="field inline"><span class="field-label">默认线程数</span>
                     <input type="number" id="opt-threads" min="1" max="32" value="8"/></label>
-                <label class="field inline"><span class="field-label">全局限速</span>
-                    <input type="number" id="opt-global-limit" min="0" value="0"/><span class="unit">KB/s</span></label>
                 <label class="field inline"><span class="field-label">连接超时</span>
                     <input type="number" id="opt-timeout" min="1" value="30"/><span class="unit">秒</span></label>
                 <label class="field inline"><span class="field-label">读空闲超时</span>
@@ -299,6 +268,9 @@
             <div class="opt-page" data-opage="download">
                 <label class="switch field inline"><input type="checkbox" id="opt-start-dialog"/><span></span>显示开始对话框</label>
                 <label class="switch field inline"><input type="checkbox" id="opt-done-dialog"/><span></span>显示完成对话框</label>
+                <label class="field inline"><span class="field-label">全局限速</span>
+                    <input type="number" id="opt-global-limit" min="0" value="0"/><span class="unit">KB/s</span></label>
+                <p class="hint">全局限速对所有下载任务生效，0 表示不限速；单个任务可在任务详情的「速度限制」中单独限速。</p>
                 <label class="field"><span class="field-label">用户代理 UA</span>
                     <input type="text" id="opt-ua"/></label>
                 <label class="field"><span class="field-label">保存位置</span>
@@ -306,11 +278,24 @@
                 <label class="switch"><input type="checkbox" id="opt-auto-category"/><span></span>自动分类到子文件夹</label>
             </div>
 
+            <div class="opt-page" data-opage="complete">
+                <label class="field inline"><span class="field-label">完成后</span>
+                    <select id="opt-complete-action">
+                        <option value="none">无操作</option>
+                        <option value="openFile">打开文件</option>
+                        <option value="openFolder">打开所在文件夹</option>
+                        <option value="shutdown">关机</option>
+                    </select></label>
+                <label class="switch field inline"><input type="checkbox" id="opt-complete-sound"/><span></span>完成后播放提示音</label>
+                <label class="switch field inline"><input type="checkbox" id="opt-complete-remove"/><span></span>完成后从列表移除</label>
+                <p class="hint">以上选项对所有下载任务统一生效，在下载过程中修改也会作用于进行中的任务。</p>
+            </div>
+
             <div class="opt-page" data-opage="proxy">
                 <label class="field inline"><span class="field-label">代理类型</span>
                     <select id="opt-proxy-type">
                         <option value="none">不使用代理</option>
-                        <option value="system">系统代理</option>
+                        <option value="system" selected>系统代理</option>
                         <option value="manual">手动代理</option>
                     </select></label>
                 <div id="proxy-manual" class="hidden">

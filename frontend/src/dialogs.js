@@ -253,9 +253,6 @@ async function submitFileInfo(startNow) {
         category: $("fi-category").value,
         threads: opts?.connection?.defaultThreads || 8,
         taskLimit: 0,
-        completeAction: "none",
-        playSound: false,
-        removeOnDone: false,
         startNow: !!startNow,
         username: pending.auth.username,
         password: pending.auth.password,
@@ -300,7 +297,11 @@ export async function openOptions() {
         $("opt-save-path").value = cfg.download.savePath || "";
         $("opt-auto-category").checked = !!cfg.download.autoCategory;
 
-        $("opt-proxy-type").value = cfg.proxy.type || "none";
+        $("opt-complete-action").value = cfg.complete?.completeAction || "none";
+        $("opt-complete-sound").checked = !!cfg.complete?.playSound;
+        $("opt-complete-remove").checked = !!cfg.complete?.removeOnDone;
+
+        $("opt-proxy-type").value = cfg.proxy.type || "system";
         $("opt-proxy-proto").value = cfg.proxy.protocol || "http";
         $("opt-proxy-host").value = cfg.proxy.host || "";
         $("opt-proxy-port").value = cfg.proxy.port || 8080;
@@ -381,6 +382,11 @@ async function saveOptions() {
     cfg.download.userAgent = $("opt-ua").value;
     cfg.download.savePath = $("opt-save-path").value;
     cfg.download.autoCategory = $("opt-auto-category").checked;
+
+    cfg.complete = cfg.complete || {};
+    cfg.complete.completeAction = $("opt-complete-action").value;
+    cfg.complete.playSound = $("opt-complete-sound").checked;
+    cfg.complete.removeOnDone = $("opt-complete-remove").checked;
 
     cfg.proxy.type = $("opt-proxy-type").value;
     cfg.proxy.protocol = $("opt-proxy-proto").value;

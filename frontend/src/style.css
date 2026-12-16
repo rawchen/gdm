@@ -269,9 +269,31 @@ button, input, select {
 }
 
 .tb-btn .ic {
-    font-size: 12px;
-    opacity: .9;
+    display: inline-flex;
+    flex: 0 0 16px;
+    width: 16px;
+    height: 16px;
+    align-items: center;
+    justify-content: center;
+    line-height: 0;
 }
+
+.tb-btn .ic svg {
+    display: block;
+    width: 16px;
+    height: 16px;
+}
+
+.tb-btn .ic .ic-add { color: var(--on-accent); }
+.tb-btn .ic .ic-play { color: var(--ok); }
+.tb-btn .ic .ic-pause { color: var(--warn); }
+.tb-btn .ic .ic-delete { color: var(--err); }
+.tb-btn .ic .ic-settings { color: var(--accent); }
+
+/* 「开始 / 停止」按钮按任务状态切换播放 / 暂停图标 */
+.tb-btn[data-run] .ic .ic-pause { display: none; }
+.tb-btn[data-run="pause"] .ic .ic-play { display: none; }
+.tb-btn[data-run="pause"] .ic .ic-pause { display: block; }
 
 .tb-btn.primary {
     background: var(--accent);
@@ -416,6 +438,10 @@ button, input, select {
     flex: 0 0 92px;
 }
 
+.th.progress, .trow .c-progress {
+    flex: 0 0 56px;
+}
+
 .th.remain, .trow .c-remain {
     flex: 0 0 110px;
 }
@@ -506,6 +532,11 @@ button, input, select {
 
 .trow .c-dim {
     color: var(--text-dim);
+}
+
+/* 进度百分比用主色突出显示 */
+.trow .c-progress {
+    color: var(--accent);
 }
 
 .badge {
@@ -691,11 +722,28 @@ button, input, select {
     word-break: break-all;
 }
 
+/* 链接 / 来源：最多显示两行，超出部分省略（不占用固定高度），
+   单击可复制整条链接 */
 .kv .val.link {
     font-size: 11px;
     color: var(--accent);
-    max-height: 16px;
-    overflow: auto;
+    display: -webkit-box;
+    -webkit-line-clamp: 1;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    cursor: copy;
+    transition: color .15s;
+}
+
+.kv .val.link:hover {
+    color: var(--accent-2);
+    text-decoration: underline;
+}
+
+/* 复制成功后短暂变色，给出反馈 */
+.kv .val.link.copied {
+    color: var(--ok);
+    text-decoration: none;
 }
 
 .kv-grid {
@@ -713,9 +761,9 @@ button, input, select {
 
 .progress {
     flex: 1;
-    height: 8px;
-    background: var(--line);
-    border-radius: 5px;
+    /*height: 8px;*/
+    /*background: var(--line);*/
+    /*border-radius: 5px;*/
     overflow: hidden;
 }
 

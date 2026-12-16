@@ -299,6 +299,14 @@ export function percentOf(task) {
     return Math.min(100, (task.downloaded / task.totalSize) * 100);
 }
 
+// progressPercentText 列表「进度」列的文案：整数百分比（如 76%），
+// 文件大小未知时无法计算进度，显示占位符；
+// 向下取整，避免尚未完成就显示 100%
+export function progressPercentText(task) {
+    if (!task || !task.totalSize || task.totalSize <= 0) return "--";
+    return `${Math.floor(percentOf(task))}%`;
+}
+
 export function remainingSeconds(task) {
     if (!task) return -1;
     if (task.status === "done") return 0;

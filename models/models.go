@@ -24,10 +24,10 @@ const (
 
 // 下载完成后的动作
 const (
-	ActionNone      = "none"
-	ActionOpenFile  = "openFile"
+	ActionNone       = "none"
+	ActionOpenFile   = "openFile"
 	ActionOpenFolder = "openFolder"
-	ActionShutdown  = "shutdown"
+	ActionShutdown   = "shutdown"
 )
 
 // 分类
@@ -72,15 +72,18 @@ type Task struct {
 	ChunkBitmap string `json:"chunkBitmap,omitempty"`
 
 	// 扩展字段
-	CreatedAt      time.Time `json:"createdAt"`
-	FinishedAt     time.Time `json:"finishedAt"`
-	Error          string    `json:"error"`
-	ContentType    string    `json:"contentType"`
-	ETag           string    `json:"etag"`
-	TaskLimit      int64     `json:"taskLimit"`    // 单任务限速（字节/秒），0 表示不限
-	CompleteAction string    `json:"completeAction"`
-	PlaySound      bool      `json:"playSound"`
-	RemoveOnDone   bool      `json:"removeOnDone"`
+	CreatedAt   time.Time `json:"createdAt"`
+	FinishedAt  time.Time `json:"finishedAt"`
+	Error       string    `json:"error"`
+	ContentType string    `json:"contentType"`
+	ETag        string    `json:"etag"`
+	TaskLimit   int64     `json:"taskLimit"` // 单任务限速（字节/秒），0 表示不限
+
+	// 完成选项的旧任务快照：实际完成行为统一读取全局配置（设置 → 完成），
+	// 这里保留字段仅为兼容已持久化的旧任务数据，界面不再允许逐任务设置。
+	CompleteAction string `json:"completeAction"`
+	PlaySound      bool   `json:"playSound"`
+	RemoveOnDone   bool   `json:"removeOnDone"`
 
 	// UserAgent 该任务实际使用的 User-Agent。
 	//
