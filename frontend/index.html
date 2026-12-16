@@ -1,0 +1,366 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8"/>
+    <meta content="width=device-width, initial-scale=1.0" name="viewport"/>
+    <title>GDM</title>
+    <script>
+        // 首屏渲染前先套用上次的主题，避免启动瞬间闪烁
+        try {
+            if (localStorage.getItem("gdm.theme") === "light") {
+                document.documentElement.classList.add("light");
+            }
+        } catch (e) {
+            /* localStorage 不可用时忽略 */
+        }
+    </script>
+</head>
+<body>
+<div id="app">
+    <!-- ============ 菜单栏 ============ -->
+    <header class="menubar">
+<!--        <div class="brand"><span class="logo">⬇</span><span>GDM</span></div>-->
+        <nav class="menus" id="menus">
+            <div class="menu">
+                <button class="menu-title">任务</button>
+                <div class="menu-dropdown">
+                    <button data-action="new-task">新建任务<span class="accel">Ctrl+N</span></button>
+                    <button data-action="task-start">继续</button>
+                    <button data-action="task-pause">停止</button>
+                    <button data-action="task-pause-all">全部停止</button>
+                    <div class="menu-sep"></div>
+                    <button data-action="task-remove">删除任务</button>
+                    <button data-action="task-remove-all">删除全部</button>
+                </div>
+            </div>
+            <div class="menu">
+                <button class="menu-title">文件</button>
+                <div class="menu-dropdown">
+                    <button data-action="import-list">导入下载列表</button>
+                    <button data-action="export-list">导出下载列表</button>
+                    <div class="menu-sep"></div>
+                    <button data-action="quit">退出</button>
+                </div>
+            </div>
+            <div class="menu">
+                <button class="menu-title">下载</button>
+                <div class="menu-dropdown">
+                    <button data-action="start-all">开始全部</button>
+                    <button data-action="pause-all">暂停全部</button>
+                    <button data-action="restart-all">重新开始</button>
+                </div>
+            </div>
+            <div class="menu">
+                <button class="menu-title">查看</button>
+                <div class="menu-dropdown">
+                    <button data-action="toggle-details">切换详情面板</button>
+                    <button data-action="refresh">刷新</button>
+                </div>
+            </div>
+            <div class="menu">
+                <button class="menu-title">帮助</button>
+                <div class="menu-dropdown">
+                    <button data-action="help">帮助文档</button>
+                    <button data-action="about">关于</button>
+                </div>
+            </div>
+        </nav>
+    </header>
+
+    <!-- ============ 工具栏 ============ -->
+    <div class="toolbar">
+        <button class="tb-btn primary" data-action="new-task"><span class="ic">＋</span>新建任务</button>
+        <button class="tb-btn" data-action="task-toggle-run" id="tb-toggle-run"><span class="ic">▶</span><span class="lbl">开始</span></button>
+        <span class="tb-sep"></span>
+        <button class="tb-btn" data-action="start-all"><span class="ic">▶</span>开始全部</button>
+        <button class="tb-btn" data-action="pause-all"><span class="ic">❚❚</span>停止全部</button>
+        <button class="tb-btn" data-action="task-remove-all"><span class="ic">🗑</span>删除全部</button>
+        <span class="tb-sep"></span>
+        <button class="tb-btn" data-action="options"><span class="ic">⚙</span>设置</button>
+        <div class="tb-spacer"></div>
+        <div class="tb-stat">
+            <span id="stat-total">0</span> 个任务 ·
+            速度 <span id="stat-speed">0 B/s</span> ·
+            剩余 <span id="stat-remaining">--</span>
+        </div>
+    </div>
+
+    <!-- ============ 主区域 ============ -->
+    <div class="content">
+        <aside class="sidebar">
+            <div class="side-title">分类</div>
+            <ul class="side-list" id="category-list">
+                <li class="side-item active" data-filter="all"><span class="dot"></span>全部任务<span class="count" id="cnt-all">0</span></li>
+                <li class="side-item" data-filter="unfinished"><span class="dot"></span>未完成<span class="count" id="cnt-unfinished">0</span></li>
+                <li class="side-item" data-filter="done"><span class="dot"></span>已完成<span class="count" id="cnt-done">0</span></li>
+            </ul>
+        </aside>
+
+        <main class="tasks">
+            <div class="table-wrap" id="table-wrap">
+                <div class="thead">
+                    <div class="th file">文件名</div>
+                    <div class="th size">大小</div>
+                    <div class="th status">状态</div>
+                    <div class="th remain">剩余时间</div>
+                    <div class="th speed">传输速度</div>
+                    <div class="th last">最后连接时间</div>
+                </div>
+                <div class="tbody" id="task-list"></div>
+                <div class="empty" id="empty-hint">
+                    <div class="empty-title">暂无下载任务</div>
+                    <div class="empty-sub">点击左上角「新建任务」或按 Ctrl+N 添加下载链接</div>
+                </div>
+            </div>
+        </main>
+
+        <!-- ============ 详情面板（下载进度界面，以抽屉形式覆盖在列表之上） ============ -->
+        <section class="details" id="details-pane" aria-hidden="true">
+            <div class="details-head">
+                <div class="details-title" id="detail-title">下载详情</div>
+                <button class="icon-btn" id="details-close" title="隐藏详情">✕</button>
+            </div>
+            <div class="tabs" id="detail-tabs">
+                <button class="tab active" data-tab="status">下载状态</button>
+                <button class="tab" data-tab="speed">速度限制</button>
+                <button class="tab" data-tab="complete">下载完成选项</button>
+            </div>
+
+            <!-- Tab 1 下载状态 -->
+            <div class="tab-page active" data-page="status">
+                <div class="kv"><label>链接</label><div class="val link" id="d-url">--</div></div>
+                <div class="kv"><label>来源</label><div class="val link" id="d-source">--</div></div>
+                <div class="kv-grid">
+                    <div class="kv"><label>下载状态</label><div class="val" id="d-status">--</div></div>
+                    <div class="kv"><label>文件大小</label><div class="val" id="d-size">--</div></div>
+                    <div class="kv"><label>能否续传</label><div class="val" id="d-resumable">--</div></div>
+                    <div class="kv"><label>已经下载</label><div class="val" id="d-downloaded">--</div></div>
+                    <div class="kv"><label>传输速度</label><div class="val" id="d-speed">--</div></div>
+                    <div class="kv"><label>剩余时间</label><div class="val" id="d-remaining">--</div></div>
+                </div>
+                <div class="progress-wrap">
+                    <div class="progress"><div class="progress-bar" id="d-progress"></div></div>
+                    <div class="progress-text" id="d-percent">0%</div>
+                </div>
+                <div class="btn-row">
+                    <button class="btn" id="btn-toggle-threads">显示细节</button>
+                    <div class="btn-spacer"></div>
+                    <button class="btn primary" id="btn-toggle-run">开始</button>
+                    <button class="btn danger hidden" id="btn-cancel-task">取消</button>
+                </div>
+                <div class="threads hidden" id="threads-box">
+                    <table class="threads-table">
+                        <thead><tr><th>线程号</th><th>已经下载</th><th>信息</th></tr></thead>
+                        <tbody id="threads-body"></tbody>
+                    </table>
+                </div>
+            </div>
+
+            <!-- Tab 2 速度限制 -->
+            <div class="tab-page" data-page="speed">
+                <div class="setting-row">
+                    <label class="switch"><input type="checkbox" id="global-limit-enabled"/><span></span>全局限速</label>
+                    <div class="limit-input">
+                        <input type="number" id="global-limit-value" min="0" step="1" value="0"/>
+                        <span class="unit">KB/s</span>
+                    </div>
+                </div>
+                <p class="hint">全局限速对所有下载任务生效，限速通过令牌桶算法实现。</p>
+                <div class="setting-row">
+                    <label class="switch"><input type="checkbox" id="task-limit-enabled"/><span></span>单任务限速</label>
+                    <div class="limit-input">
+                        <input type="number" id="task-limit-value" min="0" step="1" value="0"/>
+                        <span class="unit">KB/s</span>
+                    </div>
+                </div>
+                <p class="hint">单任务限速仅对当前选中的任务生效。</p>
+                <div class="btn-row">
+                    <div class="btn-spacer"></div>
+                    <button class="btn primary" id="btn-apply-limit">应用</button>
+                </div>
+            </div>
+
+            <!-- Tab 3 下载完成选项 -->
+            <div class="tab-page" data-page="complete">
+                <div class="setting-row column">
+                    <label>完成后</label>
+                    <select id="complete-action">
+                        <option value="none">无操作</option>
+                        <option value="openFile">打开文件</option>
+                        <option value="openFolder">打开所在文件夹</option>
+                        <option value="shutdown">关机</option>
+                    </select>
+                </div>
+                <div class="setting-row">
+                    <label class="switch"><input type="checkbox" id="complete-sound"/><span></span>完成后播放提示音</label>
+                </div>
+                <div class="setting-row">
+                    <label class="switch"><input type="checkbox" id="complete-remove"/><span></span>完成后从列表移除</label>
+                </div>
+                <div class="btn-row">
+                    <div class="btn-spacer"></div>
+                    <button class="btn primary" id="btn-apply-complete">应用</button>
+                </div>
+            </div>
+        </section>
+    </div>
+
+    <!-- ============ 状态栏 ============ -->
+    <footer class="statusbar">
+        <span class="status-save">保存目录：<span id="save-path" title="">--</span></span>
+        <span class="tb-spacer"></span>
+        <span id="status-count">0 / 0</span>
+    </footer>
+</div>
+
+<!-- ============ 弹窗 ============ -->
+<div class="modal" id="modal-new-task">
+    <div class="modal-box wide">
+        <div class="modal-title">新建任务</div>
+        <div class="modal-body">
+            <label class="field">
+                <span class="field-label">地址</span>
+                <input type="text" id="nt-url" placeholder="https://example.com/file.zip" autocomplete="off"/>
+            </label>
+            <div class="field-error" id="nt-error"></div>
+            <details class="auth" id="nt-auth">
+                <summary>使用授权（用户名/密码、Cookie、Referer）</summary>
+                <label class="field"><span class="field-label">用户名</span><input type="text" id="nt-user" autocomplete="off"/></label>
+                <label class="field"><span class="field-label">密码</span><input type="password" id="nt-pass"/></label>
+                <label class="field"><span class="field-label">Cookie</span><input type="text" id="nt-cookie" autocomplete="off"/></label>
+                <label class="field"><span class="field-label">Referer</span><input type="text" id="nt-referer" autocomplete="off"/></label>
+            </details>
+        </div>
+        <div class="modal-foot">
+            <button class="btn" data-close="modal-new-task">取消</button>
+            <button class="btn primary" id="nt-ok">确定</button>
+        </div>
+    </div>
+</div>
+
+<div class="modal" id="modal-file-info">
+    <div class="modal-box wide">
+        <div class="modal-title">下载文件信息</div>
+        <div class="modal-body">
+            <div class="fi-row"><label>URL</label><div class="fi-val"><input type="text" id="fi-url" readonly/></div></div>
+            <div class="fi-row"><label>来源</label><div class="fi-val"><input type="text" id="fi-source" readonly/></div></div>
+            <div class="fi-row"><label>文件名</label><div class="fi-val"><input type="text" id="fi-filename"/></div></div>
+            <div class="fi-row"><label>文件类型</label><div class="fi-val"><span class="ft-icon" id="fi-icon"></span><span id="fi-type">--</span></div></div>
+            <div class="fi-row"><label>文件大小</label><div class="fi-val" id="fi-size">--</div></div>
+            <div class="fi-row"><label>分类</label><div class="fi-val">
+                <select id="fi-category">
+                    <option>常规</option><option>文档</option><option>音乐</option><option>视频</option><option>程序</option><option>压缩包</option>
+                </select>
+            </div></div>
+            <div class="fi-row"><label>另存为</label><div class="fi-val">
+                <input type="text" id="fi-path"/>
+                <button class="btn normal" id="fi-browse">···</button>
+            </div></div>
+        </div>
+        <div class="modal-foot">
+            <button class="btn" data-close="modal-file-info">取消</button>
+            <button class="btn" id="fi-later">稍后下载</button>
+            <button class="btn primary" id="fi-start">开始下载</button>
+        </div>
+    </div>
+</div>
+
+<div class="modal" id="modal-options">
+    <div class="modal-box wide">
+        <div class="modal-title">设置</div>
+        <div class="modal-body">
+            <div class="tabs" id="opt-tabs">
+                <button class="tab active" data-otab="general">常规</button>
+                <button class="tab" data-otab="connection">连接</button>
+                <button class="tab" data-otab="download">下载</button>
+                <button class="tab" data-otab="proxy">代理</button>
+            </div>
+
+            <div class="opt-page active" data-opage="general">
+                <label class="switch field inline"><input type="checkbox" id="opt-light-theme"/><span></span>白天模式</label>
+                <label class="switch field inline"><input type="checkbox" id="opt-run-on-startup"/><span></span>系统启动时运行下载器</label>
+                <label class="switch field inline"><input type="checkbox" id="opt-clipboard"/><span></span>监视剪贴板中的下载链接</label>
+                <label class="switch field inline"><input type="checkbox" id="opt-tray"/><span></span>最小化到系统托盘</label>
+            </div>
+
+            <div class="opt-page" data-opage="connection">
+                <label class="field inline"><span class="field-label">默认线程数</span>
+                    <input type="number" id="opt-threads" min="1" max="32" value="8"/></label>
+                <label class="field inline"><span class="field-label">全局限速</span>
+                    <input type="number" id="opt-global-limit" min="0" value="0"/><span class="unit">KB/s</span></label>
+                <label class="field inline"><span class="field-label">连接超时</span>
+                    <input type="number" id="opt-timeout" min="1" value="30"/><span class="unit">秒</span></label>
+                <label class="field inline"><span class="field-label">读空闲超时</span>
+                    <input type="number" id="opt-idle-timeout" min="0" value="30"/><span class="unit">秒</span></label>
+                <label class="field inline"><span class="field-label">重试次数</span>
+                    <input type="number" id="opt-retry" min="0" value="3"/></label>
+            </div>
+
+            <div class="opt-page" data-opage="download">
+                <label class="switch field inline"><input type="checkbox" id="opt-start-dialog"/><span></span>显示开始对话框</label>
+                <label class="switch field inline"><input type="checkbox" id="opt-done-dialog"/><span></span>显示完成对话框</label>
+                <label class="field"><span class="field-label">用户代理 UA</span>
+                    <input type="text" id="opt-ua"/></label>
+                <label class="field"><span class="field-label">保存位置</span>
+                    <input type="text" id="opt-save-path" readonly/><button class="btn small" id="opt-save-browse">浏览…</button></label>
+                <label class="switch"><input type="checkbox" id="opt-auto-category"/><span></span>自动分类到子文件夹</label>
+            </div>
+
+            <div class="opt-page" data-opage="proxy">
+                <label class="field inline"><span class="field-label">代理类型</span>
+                    <select id="opt-proxy-type">
+                        <option value="none">不使用代理</option>
+                        <option value="system">系统代理</option>
+                        <option value="manual">手动代理</option>
+                    </select></label>
+                <div id="proxy-manual" class="hidden">
+                    <label class="field inline"><span class="field-label">协议</span>
+                        <select id="opt-proxy-proto"><option value="http">HTTP</option><option value="socks5">SOCKS5</option></select></label>
+                    <label class="field inline"><span class="field-label">主机</span><input type="text" id="opt-proxy-host"/></label>
+                    <label class="field inline"><span class="field-label">端口</span><input type="number" id="opt-proxy-port" value="8080"/></label>
+                    <label class="field inline"><span class="field-label">用户名</span><input type="text" id="opt-proxy-user"/></label>
+                    <label class="field inline"><span class="field-label">密码</span><input type="password" id="opt-proxy-pass"/></label>
+                </div>
+                <div id="proxy-status" class="proxy-status"></div>
+            </div>
+        </div>
+        <div class="modal-foot">
+            <button class="btn" data-close="modal-options">取消</button>
+            <button class="btn primary" id="opt-ok">确定</button>
+        </div>
+    </div>
+</div>
+
+<div class="modal" id="modal-about">
+    <div class="modal-box">
+        <div class="modal-title">关于 GDM</div>
+        <div class="modal-body">
+            <p id="about-text">GDM</p>
+        </div>
+        <div class="modal-foot">
+            <button class="btn primary" data-close="modal-about">确定</button>
+        </div>
+    </div>
+</div>
+
+<div class="modal" id="modal-confirm">
+    <div class="modal-box">
+        <div class="modal-title" id="confirm-title">确认</div>
+        <div class="modal-body">
+            <p id="confirm-text">--</p>
+            <label class="switch confirm-file hidden" id="confirm-file-wrap">
+                <input type="checkbox" id="confirm-delete-file"/><span></span>同时删除本地文件
+            </label>
+        </div>
+        <div class="modal-foot">
+            <button class="btn" id="confirm-no">取消</button>
+            <button class="btn primary" id="confirm-yes">确定</button>
+        </div>
+    </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script src="./src/main.js" type="module"></script>
+</body>
+</html>

@@ -1,0 +1,218 @@
+package config
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"runtime"
+)
+
+// ProxyType 代理类型
+const (
+	ProxyNone   = "none"
+	ProxySystem = "system"
+	ProxyManual = "manual"
+)
+
+// 界面主题
+const (
+	ThemeDark  = "dark"  // 暗黑模式（默认）
+	ThemeLight = "light" // 白天模式
+)
+
+// ProxyConfig 代理配置
+type ProxyConfig struct {
+	Type     string `json:"type"` // none/system/manual
+	Protocol string `json:"protocol"`
+	Host     string `json:"host"`
+	Port     int    `json:"port"`
+	Username string `json:"username"`
+	Password string `json:"password"`
+}
+
+// GeneralConfig 常规选项
+type GeneralConfig struct {
+	RunOnStartup     bool   `json:"runOnStartup"`
+	MonitorClipboard bool   `json:"monitorClipboard"`
+	MinimizeToTray   bool   `json:"minimizeToTray"`
+	ShowDetailsPane  bool   `json:"showDetailsPane"`
+	Theme            string `json:"theme"` // 界面主题：dark（默认）/ light
+}
+
+// ConnectionConfig 连接选项
+type ConnectionConfig struct {
+	DefaultThreads int   `json:"defaultThreads"`
+	GlobalLimit    int64 `json:"globalLimit"` // 字节/秒，0 表示不限速
+	ConnectTimeout int   `json:"connectTimeout"`
+	RetryTimes     int   `json:"retryTimes"`
+	// IdleTimeout 读空闲超时（秒）。
+	//
+	// 超过该时长没有收到任何数据即判定连接已僵死并主动断开重连，
+	// 避免半开连接让某个分块永久阻塞、拖垮整体速度。0 表示关闭该保护。
+	IdleTimeout int `json:"idleTimeout"`
+}
+
+// DownloadConfig 下载选项
+type DownloadConfig struct {
+	ShowStartDialog bool   `json:"showStartDialog"`
+	ShowDoneDialog  bool   `json:"showDoneDialog"`
+	UserAgent       string `json:"userAgent"`
+	SavePath        string `json:"savePath"`
+	AutoCategory   bool   `json:"autoCategory"`
+	ChunkSize       int64 `json:"chunkSize"`
+}
+
+// Config 应用配置
+type Config struct {
+	General    GeneralConfig    `json:"general"`
+	Connection ConnectionConfig `json:"connection"`
+	Download   DownloadConfig   `json:"download"`
+	Proxy      ProxyConfig      `json:"proxy"`
+
+	path string
+}
+
+// DefaultUA 默认浏览器 UA
+const DefaultUA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36"
+
+// Default 返回默认配置
+func Default() *Config {
+	return &Config{
+		General: GeneralConfig{
+			RunOnStartup:     false,
+			MonitorClipboard: false,
+			MinimizeToTray:   false,
+			ShowDetailsPane:  true,
+			Theme:            ThemeDark,
+		},
+		Connection: ConnectionConfig{
+			DefaultThreads: 16,
+			GlobalLimit:    0,
+			ConnectTimeout: 30,
+			RetryTimes:     3,
+			IdleTimeout:    30,
+		},
+		Download: DownloadConfig{
+			ShowStartDialog: true,
+			ShowDoneDialog:  true,
+			UserAgent:       DefaultUA,
+			SavePath:        defaultSavePath(),
+			AutoCategory:    false,
+			ChunkSize:       4 * 1024 * 1024,
+		},
+		Proxy: ProxyConfig{Type: ProxyNone},
+	}
+}
+
+func defaultSavePath() string {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return ""
+	}
+	switch runtime.GOOS {
+	case "windows":
+		return filepath.Join(home, "Downloads")
+	case "darwin":
+		return filepath.Join(home, "Downloads")
+	default:
+		return filepath.Join(home, "Downloads")
+	}
+}
+
+// Dir 返回配置文件所在目录
+func Dir() string {
+	base, err := os.UserConfigDir()
+	if err != nil {
+		base, err = os.UserHomeDir()
+		if err != nil {
+			return "."
+		}
+	}
+	return filepath.Join(base, "GDM")
+}
+
+// Path 返回配置文件路径
+func Path() string {
+	return filepath.Join(Dir(), "config.json")
+}
+
+// Load 读取配置，文件不存在时返回默认配置
+func Load() (*Config, error) {
+	c := Default()
+	c.path = Path()
+
+	data, err := os.ReadFile(c.path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			_ = c.Save()
+			return c, nil
+		}
+		return c, err
+	}
+	if err := json.Unmarshal(data, c); err != nil {
+		return c, err
+	}
+	if c.Connection.DefaultThreads <= 0 {
+		c.Connection.DefaultThreads = 8
+	}
+	if c.Connection.ConnectTimeout <= 0 {
+		c.Connection.ConnectTimeout = 30
+	}
+	if c.Connection.RetryTimes < 0 {
+		c.Connection.RetryTimes = 3
+	}
+	if c.Connection.IdleTimeout < 0 {
+		c.Connection.IdleTimeout = 0
+	}
+	if c.Download.ChunkSize <= 0 {
+		c.Download.ChunkSize = 4 * 1024 * 1024
+	}
+	if c.Download.UserAgent == "" {
+		c.Download.UserAgent = DefaultUA
+	}
+	// 旧配置文件里没有 theme 字段，解析后为空串，统一回退到暗黑主题
+	c.General.Theme = NormalizeTheme(c.General.Theme)
+	return c, nil
+}
+
+// NormalizeTheme 归一化主题名称，非法值一律回退到暗黑主题
+func NormalizeTheme(theme string) string {
+	if theme == ThemeLight {
+		return ThemeLight
+	}
+	return ThemeDark
+}
+
+// Save 写入配置文件
+func (c *Config) Save() error {
+	if c.path == "" {
+		c.path = Path()
+	}
+	if err := os.MkdirAll(filepath.Dir(c.path), 0o755); err != nil {
+		return err
+	}
+	data, err := json.MarshalIndent(c, "", "  ")
+	if err != nil {
+		return err
+	}
+	tmp := c.path + ".tmp"
+	if err := os.WriteFile(tmp, data, 0o644); err != nil {
+		return err
+	}
+	return os.Rename(tmp, c.path)
+}
+
+// Get 返回配置快照
+func (c *Config) Get() *Config {
+	cp := *c
+	return &cp
+}
+
+// Apply 使用外部配置覆盖当前配置并持久化
+func (c *Config) Apply(other *Config) error {
+	c.General = other.General
+	c.Connection = other.Connection
+	c.Download = other.Download
+	c.Proxy = other.Proxy
+	return c.Save()
+}

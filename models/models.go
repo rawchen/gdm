@@ -1,0 +1,160 @@
+package models
+
+import "time"
+
+// 任务状态
+const (
+	StatusWaiting    = "waiting"
+	StatusConnecting = "connecting"
+	StatusRunning    = "running"
+	StatusPaused     = "paused"
+	StatusDone       = "done"
+	StatusFailed     = "failed"
+)
+
+// 线程状态
+const (
+	ThreadGet          = "get"
+	ThreadConnected    = "connected"
+	ThreadReceiving    = "receiving"
+	ThreadDisconnected = "disconnected"
+	ThreadDone         = "done"
+	ThreadFailed       = "failed"
+)
+
+// 下载完成后的动作
+const (
+	ActionNone      = "none"
+	ActionOpenFile  = "openFile"
+	ActionOpenFolder = "openFolder"
+	ActionShutdown  = "shutdown"
+)
+
+// 分类
+var Categories = []string{"常规", "文档", "音乐", "视频", "程序", "压缩包"}
+
+// Thread 表示一个下载线程（一条连接 / 工作协程）
+//
+// 注意：这里的「线程」不再等同于「文件的一段」。
+// 新的下载引擎采用「小块队列 + 工作池」模型：
+// 线程数 = 最大并发连接数，文件被切成 ChunkSize 大小的块后由线程从队列中领取，
+// 因此线程负责的区间（Start/End）会随领取的块动态变化。
+type Thread struct {
+	Index      int    `json:"index"`
+	Start      int64  `json:"start"`
+	End        int64  `json:"end"`
+	Downloaded int64  `json:"downloaded"`
+	Status     string `json:"status"`
+	Message    string `json:"message,omitempty"`
+}
+
+// Task 表示一个下载任务
+type Task struct {
+	ID          string    `json:"id"`
+	URL         string    `json:"url"`
+	FileName    string    `json:"fileName"`
+	SavePath    string    `json:"savePath"`
+	Category    string    `json:"category"`
+	TotalSize   int64     `json:"totalSize"`
+	Downloaded  int64     `json:"downloaded"`
+	Status      string    `json:"status"`
+	Resumable   bool      `json:"resumable"`
+	Speed       int64     `json:"speed"`
+	LastConnect time.Time `json:"lastConnect"`
+	Threads     []Thread  `json:"threads"`
+
+	// 分块下载状态（断点续传用）
+	//
+	// 下载引擎把文件切成 ChunkSize 大小的块并发下载，块的完成情况用位图记录，
+	// 续传时据此跳过已完成的块，避免重复下载。
+	ChunkSize   int64  `json:"chunkSize,omitempty"`
+	ChunkCount  int    `json:"chunkCount,omitempty"`
+	ChunkBitmap string `json:"chunkBitmap,omitempty"`
+
+	// 扩展字段
+	CreatedAt      time.Time `json:"createdAt"`
+	FinishedAt     time.Time `json:"finishedAt"`
+	Error          string    `json:"error"`
+	ContentType    string    `json:"contentType"`
+	ETag           string    `json:"etag"`
+	TaskLimit      int64     `json:"taskLimit"`    // 单任务限速（字节/秒），0 表示不限
+	CompleteAction string    `json:"completeAction"`
+	PlaySound      bool      `json:"playSound"`
+	RemoveOnDone   bool      `json:"removeOnDone"`
+
+	// UserAgent 该任务实际使用的 User-Agent。
+	//
+	// 探测阶段已确认过可用组合，续传时沿用同一个值，
+	// 避免重启后又被 CDN 按非浏览器 UA 限速。
+	UserAgent string `json:"userAgent,omitempty"`
+
+	// SourceURL 任务的来源地址（用户提交的原始链接）。
+	//
+	// 下载链接存在二次跳转时，URL 保存跳转后的真实地址（直连更稳，
+	// 见 manager.Add 的说明）；这里保留原始地址用于界面展示，
+	// 以及真实地址的签名过期后重新解析出新地址。
+	SourceURL string `json:"sourceUrl,omitempty"`
+}
+
+// Clone 返回任务的深拷贝，避免并发读写冲突
+func (t *Task) Clone() *Task {
+	if t == nil {
+		return nil
+	}
+	cp := *t
+	cp.Threads = make([]Thread, len(t.Threads))
+	copy(cp.Threads, t.Threads)
+	return &cp
+}
+
+// FileInfo 为探测得到的文件信息
+type FileInfo struct {
+	URL          string `json:"url"`
+	FinalURL     string `json:"finalUrl"`
+	FileName     string `json:"fileName"`
+	ContentType  string `json:"contentType"`
+	TotalSize    int64  `json:"totalSize"`
+	Resumable    bool   `json:"resumable"`
+	Ext          string `json:"ext"`
+	ETag         string `json:"etag"`
+	LastModified string `json:"lastModified"`
+	AcceptRanges string `json:"acceptRanges"`
+
+	// UserAgent 探测阶段实际生效的 User-Agent。
+	//
+	// 不同 CDN 对 UA 的策略完全相反（有的对浏览器 UA 降速，有的对浏览器 UA 返回 404），
+	// 因此探测阶段会依次尝试「带 UA」与「不带 UA」，并把真正可用的那个记录下来，
+	// 下载阶段直接沿用，避免下载过程中再发生「全局降级」导致整任务被 CDN 限速。
+	UserAgent string `json:"userAgent,omitempty"`
+}
+
+// SystemProxyInfo 系统代理检测结果，用于界面提示当前下载是否走代理
+type SystemProxyInfo struct {
+	// Enabled 系统代理开关是否处于打开状态
+	Enabled bool `json:"enabled"`
+	// Address 代理地址，例如 http://127.0.0.1:7897
+	Address string `json:"address"`
+	// Bypass 绕过列表
+	Bypass string `json:"bypass"`
+	// PAC 自动配置脚本地址
+	PAC string `json:"pac"`
+	// Source 代理来源：system（系统设置）/ env（环境变量）/ none（直连）
+	Source string `json:"source"`
+}
+
+// TaskRequest 前端发起的下载请求
+type TaskRequest struct {
+	Info           FileInfo `json:"info"`
+	SavePath       string   `json:"savePath"`
+	Category       string   `json:"category"`
+	Threads        int      `json:"threads"`
+	TaskLimit      int64    `json:"taskLimit"`
+	CompleteAction string   `json:"completeAction"`
+	PlaySound      bool     `json:"playSound"`
+	RemoveOnDone   bool     `json:"removeOnDone"`
+	StartNow       bool     `json:"startNow"`
+	Username       string   `json:"username"`
+	Password       string   `json:"password"`
+	Cookie         string   `json:"cookie"`
+	Referer        string   `json:"referer"`
+}

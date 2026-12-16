@@ -1,0 +1,19 @@
+# 构建产物
+build/bin/
+frontend/dist/
+
+# 依赖
+node_modules/
+
+# Wails 生成的类型定义（保留运行时代码，忽略声明文件可选）
+frontend/wailsjs/**/*.d.ts
+
+# IDE
+.idea/
+.vscode/
+*.iml
+
+# 日志与临时文件
+*.log
+*.tmp
+.playwright-cli/
