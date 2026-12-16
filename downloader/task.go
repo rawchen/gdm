@@ -2,6 +2,7 @@ package downloader
 
 import (
 	"context"
+	"encoding/base64"
 	"fmt"
 	"net/http"
 	"os"
@@ -35,6 +36,26 @@ type Options struct {
 	RemoveOnDone   bool
 	// Discard 仅丢弃数据不落盘（用于测速与诊断网络瓶颈）
 	Discard bool
+
+	// Prefix 本地生成的文件头内容。
+	//
+	// 目标文件的 [0, len(Prefix)) 由本地写入，不参与网络下载；
+	// 断点续传时也会重新写回，保证文件头不被远端数据覆盖。
+	Prefix []byte
+
+	// ResolveParts 多段下载时重新签发远端地址的回调。
+	//
+	// 远端地址通常带时效签名，过期后需要重新签发；
+	// 回调只应更新地址，文件布局（各段偏移）必须保持不变。
+	ResolveParts func() ([]models.FilePart, error)
+
+	// PostProcess 下载完成后的本地修复回调。
+	//
+	// 有些站点的文件由「本地生成的文件头 + 多段远端数据」拼成，
+	// 文件头里声明的信息需要与远端数据在下载完成后做一次本地对齐
+	// （例如修正分片 MP4 的轨道号），否则播放器无法正确解析。
+	// 回调返回错误会让任务标记为失败，文件仍然保留。
+	PostProcess func(path string) error
 }
 
 // segment 表示一个工作线程（一条独立连接）。
@@ -124,6 +145,15 @@ type Task struct {
 	chunkSize  int64
 	chunkCount int
 
+	// 多段下载（同一个文件由多个远端片段拼成）。
+	//
+	// parts 为空时是普通的单 URL 下载；非空时每个分块都归属其中一段，
+	// 由 plan 记录分块与片段的对应关系。
+	parts      []models.FilePart
+	dataOffset int64
+	prefix     []byte
+	plan       []chunk
+
 	// 续传信息（来自持久化状态）
 	restoreBitmap    string
 	restoreChunkSize int64
@@ -200,8 +230,30 @@ func NewTask(model *models.Task, cfg *config.Config, opts Options, global *Limit
 	t.discard = opts.Discard
 	ua := opts.RequestOptions.UserAgent
 	t.activeUA.Store(&ua)
+	t.initParts(model)
 	t.ensureSegments()
 	return t, nil
+}
+
+// initParts 初始化多段下载信息（片段列表、本地文件头、数据起始偏移）。
+//
+// 这些信息随任务持久化，重启后从模型里恢复，保证断点续传时
+// 写入位置与已下载的分块位置一致。
+func (t *Task) initParts(model *models.Task) {
+	if model == nil {
+		return
+	}
+	t.parts = model.Parts
+	t.dataOffset = model.DataOffset
+	if model.PrefixData != "" {
+		if prefix, err := base64.StdEncoding.DecodeString(model.PrefixData); err == nil {
+			t.prefix = prefix
+		}
+	}
+	if len(t.parts) == 0 {
+		t.dataOffset = 0
+		t.prefix = nil
+	}
 }
 
 // currentOptions 返回当前生效的请求选项
@@ -262,6 +314,51 @@ func (t *Task) refreshURL() bool {
 	t.mu.Lock()
 	t.model.URL = newURL
 	t.mu.Unlock()
+	return true
+}
+
+// hasParts 判断是否为多段下载
+func (t *Task) hasParts() bool {
+	return len(t.parts) > 0
+}
+
+// refreshParts 重新签发多段下载的远端地址，返回是否刷新成功。
+//
+// 只更新地址，不改动文件布局：各段在目标文件中的位置必须保持不变，
+// 否则续传时已下载的字节会写错地方，得到损坏的文件。
+// 新旧布局不一致时直接放弃刷新，让该分块失败并由上层提示重新下载。
+func (t *Task) refreshParts() bool {
+	if t.opts.ResolveParts == nil {
+		return false
+	}
+	// 节流：多个线程几乎同时遇到过期时只重新签发一次
+	t.urlMu.Lock()
+	if time.Since(t.lastURLRefresh) < urlRefreshInterval {
+		t.urlMu.Unlock()
+		return false
+	}
+	t.lastURLRefresh = time.Now()
+	t.urlMu.Unlock()
+
+	parts, err := t.opts.ResolveParts()
+	if err != nil || len(parts) != len(t.parts) {
+		return false
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	for i := range parts {
+		old := t.parts[i]
+		newPart := parts[i]
+		// 布局必须一致，否则放弃
+		if old.FileStart != newPart.FileStart || old.Size != newPart.Size ||
+			old.RemoteStart != newPart.RemoteStart || old.RemoteEnd != newPart.RemoteEnd {
+			return false
+		}
+		if newPart.URL != "" {
+			old.URL = newPart.URL
+			t.parts[i] = old
+		}
+	}
 	return true
 }
 
@@ -409,6 +506,18 @@ func (t *Task) prepare() error {
 		}
 	}
 	t.file.Store(file)
+	// 写回本地生成的文件头。
+	//
+	// 多段下载时 [0, dataOffset) 是本地拼出来的头部（例如合并后的 mp4 头），
+	// 必须在每次准备时原样写回：续传场景下这段区域不参与下载，
+	// 若缺失或被改动，最终文件将无法播放。
+	if len(t.prefix) > 0 {
+		if _, err := file.WriteAt(t.prefix, 0); err != nil {
+			_ = file.Close()
+			t.file.Store(nil)
+			return err
+		}
+	}
 	return nil
 }
 
@@ -470,6 +579,12 @@ func (t *Task) setupChunks() {
 		// 不支持断点续传或大小未知：整文件作为一个块处理
 		chunkSize, count = size, 1
 	}
+
+	if len(t.parts) > 0 {
+		t.setupPartChunks(chunkSize, count)
+		return
+	}
+
 	t.chunkSize = chunkSize
 	t.chunkCount = count
 	t.chunks = make(chunkFlags, count)
@@ -479,6 +594,35 @@ func (t *Task) setupChunks() {
 		t.chunks = decodeChunkFlags(t.restoreBitmap, count)
 	case len(t.restoreLegacy) > 0:
 		t.restoreLegacyChunks(size, chunkSize, count)
+	}
+	atomic.StoreInt64(&t.restoredBytes, t.completedBytesLocked())
+}
+
+// setupPartChunks 为多段下载生成分块方案。
+//
+// 分块只覆盖 [dataOffset, TotalSize) 这一段远端数据区，
+// 文件头部分（[0, dataOffset)）由本地写入，按已完成计入进度。
+func (t *Task) setupPartChunks(chunkSize int64, restoreCount int) {
+	if len(t.parts) > 0 {
+		remoteSize := int64(0)
+		for _, p := range t.parts {
+			remoteSize += p.Size
+		}
+		if chunkSize <= 0 || chunkSize > remoteSize {
+			chunkSize = t.opts.ChunkSize
+		}
+		if chunkSize <= 0 {
+			chunkSize = defaultChunkSize
+		}
+	}
+	t.plan = buildPartChunks(t.parts, chunkSize)
+	t.chunkSize = chunkSize
+	t.chunkCount = len(t.plan)
+	t.chunks = make(chunkFlags, t.chunkCount)
+
+	// 位图只有在块数一致时才可信，否则宁可重下也不能错位写盘。
+	if t.restoreBitmap != "" && t.restoreChunkCnt == t.chunkCount {
+		t.chunks = decodeChunkFlags(t.restoreBitmap, t.chunkCount)
 	}
 	atomic.StoreInt64(&t.restoredBytes, t.completedBytesLocked())
 }
@@ -511,7 +655,7 @@ func (t *Task) completedBytes() int64 {
 
 // completedBytesLocked 已完成分块的字节总数（调用方需自行保证并发安全）
 func (t *Task) completedBytesLocked() int64 {
-	var sum int64
+	var sum int64 = t.dataOffset
 	for i := 0; i < t.chunkCount; i++ {
 		if t.chunks.done(i) {
 			sum += t.chunkBoundary(i).size()
@@ -522,6 +666,13 @@ func (t *Task) completedBytesLocked() int64 {
 
 // chunkBoundary 返回第 index 块的边界
 func (t *Task) chunkBoundary(index int) chunk {
+	if len(t.plan) > 0 {
+		if index >= 0 && index < len(t.plan) {
+			return t.plan[index]
+		}
+		// 越界：理论上不会发生，兜底按未知长度处理
+		return chunk{index: index, start: t.dataOffset, end: -1, part: -1}
+	}
 	if t.model.TotalSize > 0 {
 		return chunkAt(index, t.chunkSize, t.model.TotalSize)
 	}
@@ -789,6 +940,21 @@ func (t *Task) finish() {
 		t.model.Error = failed
 	}
 	t.mu.Unlock()
+
+	// 下载完成后的本地修正（例如分片 MP4 的轨道号）。
+	//
+	// 放在状态更新之后、通知完成之前：修正失败要让任务转为失败，
+	// 否则用户会拿到一个播不出声音的文件，却以为下载一切正常。
+	if allDone && t.opts.PostProcess != nil {
+		if err := t.opts.PostProcess(t.FilePath()); err != nil {
+			t.mu.Lock()
+			t.state = stateFailed
+			t.model.Status = models.StatusFailed
+			t.model.Error = "文件修复失败：" + err.Error()
+			t.mu.Unlock()
+			allDone = false
+		}
+	}
 
 	snap := t.Snapshot()
 

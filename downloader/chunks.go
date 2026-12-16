@@ -3,6 +3,8 @@ package downloader
 import (
 	"encoding/base64"
 	"sync/atomic"
+
+	"GDM/models"
 )
 
 const (
@@ -28,6 +30,7 @@ type chunk struct {
 	start   int64 // 起始偏移（含）
 	end     int64 // 结束偏移（含）
 	attempt int   // 已尝试次数
+	part    int   // 所属片段序号；-1 表示单 URL 模式
 }
 
 // size 返回分块字节数
@@ -161,5 +164,36 @@ func chunkAt(index int, chunkSize, size int64) chunk {
 	if end > size-1 {
 		end = size - 1
 	}
-	return chunk{index: index, start: start, end: end}
+	return chunk{index: index, start: start, end: end, part: -1}
+}
+
+// buildPartChunks 为多段下载生成分块方案。
+//
+// 关键点：分块不跨越片段边界。每个分块只属于一个片段，
+// 因此一个分块就对应一个明确的远端 Range 请求，
+// 写盘时也能直接用分块的文件内偏移落位。
+//
+// chunkSize 为 0 或负数时退化为「每段一个分块」。
+func buildPartChunks(parts []models.FilePart, chunkSize int64) []chunk {
+	list := make([]chunk, 0, len(parts))
+	for pi, p := range parts {
+		if p.Size <= 0 {
+			// 长度未知：整段作为一个分块，读到流结束
+			list = append(list, chunk{index: len(list), start: p.FileStart, end: -1, part: pi})
+			continue
+		}
+		size := chunkSize
+		if size <= 0 {
+			size = p.Size
+		}
+		for off := int64(0); off < p.Size; off += size {
+			start := p.FileStart + off
+			end := start + size - 1
+			if end > p.FileStart+p.Size-1 {
+				end = p.FileStart + p.Size - 1
+			}
+			list = append(list, chunk{index: len(list), start: start, end: end, part: pi})
+		}
+	}
+	return list
 }

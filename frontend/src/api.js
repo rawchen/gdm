@@ -35,6 +35,14 @@ export const api = {
     getAppInfo: () => App.GetAppInfo(),
     setAutoStart: (enabled) => App.SetAutoStart(enabled),
     getAutoStart: () => App.GetAutoStart(),
+
+    // ---- Bilibili ----
+    biliGenerateQR: () => App.BiliGenerateQR(),
+    biliPollQR: (key) => App.BiliPollQR(key),
+    biliLogout: () => App.BiliLogout(),
+    biliAccount: () => App.BiliAccount(),
+    biliParse: (url, page) => App.BiliParse(url, page),
+    biliBuildPlan: (url, page, qn) => App.BiliBuildPlan(url, page, qn),
 };
 
 export { EventsOn, WindowSetTitle };

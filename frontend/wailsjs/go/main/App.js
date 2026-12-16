@@ -6,6 +6,30 @@ export function AddTask(arg1) {
   return window['go']['main']['App']['AddTask'](arg1);
 }
 
+export function BiliAccount() {
+  return window['go']['main']['App']['BiliAccount']();
+}
+
+export function BiliBuildPlan(arg1, arg2, arg3) {
+  return window['go']['main']['App']['BiliBuildPlan'](arg1, arg2, arg3);
+}
+
+export function BiliGenerateQR() {
+  return window['go']['main']['App']['BiliGenerateQR']();
+}
+
+export function BiliLogout() {
+  return window['go']['main']['App']['BiliLogout']();
+}
+
+export function BiliParse(arg1, arg2) {
+  return window['go']['main']['App']['BiliParse'](arg1, arg2);
+}
+
+export function BiliPollQR(arg1) {
+  return window['go']['main']['App']['BiliPollQR'](arg1);
+}
+
 export function CancelTask(arg1) {
   return window['go']['main']['App']['CancelTask'](arg1);
 }

@@ -78,15 +78,19 @@ func (t *Task) refreshURLIfExpired(err error) bool {
 	if se.code != http.StatusUnauthorized && se.code != http.StatusForbidden {
 		return false
 	}
+	if t.hasParts() {
+		// 多段下载：远端地址带时效签名，过期后重新签发
+		return t.refreshParts()
+	}
 	return t.refreshURL()
 }
 
 // worker 工作协程：从队列领取分块并下载，直到队列排空或任务被取消。
 //
 // 每个工作协程独占一条连接与一个写句柄：
-//  - 独占连接：分块之间互不干扰，一条连接卡死不会拖累其它连接；
-//  - 独占句柄：Windows 上共享句柄的 WriteAt 会在句柄内部加写锁，
-//    多线程写同一个句柄会被完全串行化，等于单线程写盘。
+//   - 独占连接：分块之间互不干扰，一条连接卡死不会拖累其它连接；
+//   - 独占句柄：Windows 上共享句柄的 WriteAt 会在句柄内部加写锁，
+//     多线程写同一个句柄会被完全串行化，等于单线程写盘。
 func (t *Task) worker(ctx context.Context, q *chunkQueue, s *segment) {
 	f := t.openWorkerFile(s)
 	if f != nil {
@@ -235,19 +239,40 @@ func (t *Task) maybeDegradeUA() {
 	t.activeUA.Store(&empty)
 }
 
+// resolveChunk 返回分块对应的远端地址与远端区间。
+//
+// 单 URL 模式下远端区间与文件内偏移一致；
+// 多段下载时二者不同：分块在文件内的位置是 c.start，
+// 而远端区间需要按所属片段的起点换算。
+func (t *Task) resolveChunk(c chunk) (string, int64, int64) {
+	t.mu.RLock()
+	parts := t.parts
+	t.mu.RUnlock()
+
+	if len(parts) == 0 || c.part < 0 || c.part >= len(parts) {
+		return t.downloadURL(), c.start, c.end
+	}
+	p := parts[c.part]
+	start := p.RemoteStart + (c.start - p.FileStart)
+	if c.end < c.start {
+		return p.URL, start, -1
+	}
+	return p.URL, start, start + (c.end - c.start)
+}
+
 // fetchChunk 发起一次 Range 请求并把数据写入文件。
 func (t *Task) fetchChunk(ctx context.Context, s *segment, c chunk, f *os.File, opts RequestOptions) error {
 	// 用真实地址下载（存在二次跳转时）。
 	// 直连真实地址可稳定拿到 206：分享链接跳转到的 OSS 走「回调跳转」模式，
 	// 不保证透传 Range 头，分块请求会随机地返回 200 而导致下载失败。
-	url := t.downloadURL()
+	url, rStart, rEnd := t.resolveChunk(c)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return err
 	}
 	opts.Apply(req)
-	if c.end >= c.start {
-		req.Header.Set("Range", fmt.Sprintf("bytes=%d-%d", c.start, c.end))
+	if rEnd >= rStart {
+		req.Header.Set("Range", fmt.Sprintf("bytes=%d-%d", rStart, rEnd))
 	}
 
 	resp, err := t.client.Do(req)
@@ -259,12 +284,12 @@ func (t *Task) fetchChunk(ctx context.Context, s *segment, c chunk, f *os.File, 
 	switch resp.StatusCode {
 	case http.StatusPartialContent:
 		// 正常的分段响应，校验区间起点
-		if err := checkContentRange(resp.Header.Get("Content-Range"), c.start); err != nil {
+		if err := checkContentRange(resp.Header.Get("Content-Range"), rStart); err != nil {
 			return err
 		}
 	case http.StatusOK:
 		// 服务端忽略了 Range：只有请求起点为 0 时才能使用这份数据
-		if c.start > 0 {
+		if rStart > 0 {
 			return &statusError{code: resp.StatusCode, url: url}
 		}
 	default:

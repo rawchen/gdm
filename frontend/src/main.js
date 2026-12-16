@@ -2,7 +2,7 @@ import "./style.css";
 import { api, EventsOn, WindowSetTitle } from "./api.js";
 import { state, on, emit, upsertTask, removeTask, taskList, filteredTasks, currentTask, selectedTasks } from "./store.js";
 import { formatSize, formatSpeed, formatTime, statusText, percentOf, progressPercentText, remainingText, remainingStatsText, fileIcon, runActionKind, toggleRunText, startActionText } from "./format.js";
-import { initDialogs, openNewTask, openOptions, toast, confirmDialog } from "./dialogs.js";
+import { initDialogs, openNewTask, openOptions, toast, confirmDialog, switchNewTaskTab, parseBili } from "./dialogs.js";
 import { initDetails, renderDetails, syncDetailsPane, showDetailsPane, setDetailsPaneHidden } from "./details.js";
 import { applyTableLayout } from "./layout.js";
 import { applyTheme } from "./theme.js";
@@ -782,10 +782,18 @@ function bindEvents() {
 
     EventsOn("clipboard:link", async (url) => {
         const ok = await confirmDialog("检测到下载链接", `剪贴板中发现链接：\n${url}\n是否立即下载？`, "下载");
-        if (ok) {
-            $("nt-url").value = url;
-            document.querySelector("#modal-new-task").classList.add("open");
+        if (!ok) return;
+        const modal = $("#modal-new-task");
+        if (isBiliUrl(url)) {
+            // B 站链接直接切到 Bilibili 页并自动解析
+            $("bili-url").value = url;
+            switchNewTaskTab("bilibili");
+            modal.classList.add("open");
+            parseBili();
+            return;
         }
+        $("nt-url").value = url;
+        modal.classList.add("open");
     });
 
     on("tasks:refresh", () => refresh());
@@ -822,6 +830,16 @@ async function init() {
     // 窗口尺寸变化会改变列表可用宽度，需要重新计算列档位
     window.addEventListener("resize", applyTableLayout);
     applyTableLayout();
+}
+
+// isBiliUrl 判断链接是否指向 B 站
+function isBiliUrl(url) {
+    if (!url) return false;
+    const s = String(url);
+    return /(^|\.)bilibili\.com/i.test(s)
+        || /(^|\.)b23\.tv/i.test(s)
+        || /(^|\.)acg\.tv/i.test(s)
+        || /BV[0-9A-Za-z]{10}/.test(s);
 }
 
 document.addEventListener("DOMContentLoaded", init);

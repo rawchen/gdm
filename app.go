@@ -12,6 +12,7 @@ import (
 	wruntime "github.com/wailsapp/wails/v2/pkg/runtime"
 
 	"GDM/autostart"
+	"GDM/bilibili"
 	"GDM/config"
 	"GDM/downloader"
 	"GDM/hiddenexec"
@@ -60,6 +61,8 @@ func (a *App) startup(ctx context.Context) {
 	a.manager.SetEmitter(a.bus.Emit)
 	a.manager.Start()
 	a.manager.Load()
+	// 注册 B 站下载地址重签发器（下载地址带时效签名，过期后需重新签发）
+	a.registerBiliResolver()
 
 	if cfg.General.MonitorClipboard {
 		_ = a.StartClipboardMonitor()
@@ -120,6 +123,12 @@ func (a *App) AddTask(req models.TaskRequest) (*models.Task, error) {
 		CompleteAction: a.cfg.Complete.CompleteAction,
 		PlaySound:      a.cfg.Complete.PlaySound,
 		RemoveOnDone:   a.cfg.Complete.RemoveOnDone,
+	}
+	// B 站的 CDN 会校验 UA 与 Referer，缺失时直接返回 403，
+	// 这里强制使用浏览器 UA 与站点 Referer，不受全局设置影响。
+	if req.Info.Resolver == bilibili.ResolverName {
+		opts.RequestOptions.UserAgent = bilibili.DefaultUA
+		opts.RequestOptions.Referer = bilibili.Referer
 	}
 	task, err := a.manager.Add(&req.Info, opts, req.Category, req.SavePath)
 	if err != nil {

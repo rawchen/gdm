@@ -1,3 +1,106 @@
+export namespace bilibili {
+	
+	export class PageInfo {
+	    page: number;
+	    title: string;
+	    cid: number;
+	    duration: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new PageInfo(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.page = source["page"];
+	        this.title = source["title"];
+	        this.cid = source["cid"];
+	        this.duration = source["duration"];
+	    }
+	}
+	export class Target {
+	    kind: string;
+	    bvid: string;
+	    aid: number;
+	    epId: number;
+	    ssId: number;
+	    page: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new Target(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.kind = source["kind"];
+	        this.bvid = source["bvid"];
+	        this.aid = source["aid"];
+	        this.epId = source["epId"];
+	        this.ssId = source["ssId"];
+	        this.page = source["page"];
+	    }
+	}
+	export class Resolved {
+	    target?: Target;
+	    title: string;
+	    cover: string;
+	    duration: number;
+	    owner: string;
+	    ownerFace: string;
+	    pages: PageInfo[];
+	    qualities: number[];
+	    login: boolean;
+	    uname: string;
+	    face: string;
+	    vip: boolean;
+	    vipLabel: string;
+	    currentPage: number;
+	    cid: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new Resolved(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.target = this.convertValues(source["target"], Target);
+	        this.title = source["title"];
+	        this.cover = source["cover"];
+	        this.duration = source["duration"];
+	        this.owner = source["owner"];
+	        this.ownerFace = source["ownerFace"];
+	        this.pages = this.convertValues(source["pages"], PageInfo);
+	        this.qualities = source["qualities"];
+	        this.login = source["login"];
+	        this.uname = source["uname"];
+	        this.face = source["face"];
+	        this.vip = source["vip"];
+	        this.vipLabel = source["vipLabel"];
+	        this.currentPage = source["currentPage"];
+	        this.cid = source["cid"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+
+}
+
 export namespace config {
 	
 	export class CompleteConfig {
@@ -144,8 +247,105 @@ export namespace config {
 
 }
 
+export namespace main {
+	
+	export class BiliAccount {
+	    login: boolean;
+	    uname: string;
+	    face: string;
+	    vip: boolean;
+	    vipLabel: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new BiliAccount(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.login = source["login"];
+	        this.uname = source["uname"];
+	        this.face = source["face"];
+	        this.vip = source["vip"];
+	        this.vipLabel = source["vipLabel"];
+	    }
+	}
+	export class BiliLoginStatus {
+	    status: number;
+	    message: string;
+	    success: boolean;
+	    account?: BiliAccount;
+	
+	    static createFrom(source: any = {}) {
+	        return new BiliLoginStatus(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.status = source["status"];
+	        this.message = source["message"];
+	        this.success = source["success"];
+	        this.account = this.convertValues(source["account"], BiliAccount);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class BiliQR {
+	    key: string;
+	    url: string;
+	    image: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new BiliQR(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.key = source["key"];
+	        this.url = source["url"];
+	        this.image = source["image"];
+	    }
+	}
+
+}
+
 export namespace models {
 	
+	export class FilePart {
+	    url: string;
+	    remoteStart: number;
+	    remoteEnd: number;
+	    fileStart: number;
+	    size: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new FilePart(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.url = source["url"];
+	        this.remoteStart = source["remoteStart"];
+	        this.remoteEnd = source["remoteEnd"];
+	        this.fileStart = source["fileStart"];
+	        this.size = source["size"];
+	    }
+	}
 	export class FileInfo {
 	    url: string;
 	    finalUrl: string;
@@ -157,7 +357,13 @@ export namespace models {
 	    etag: string;
 	    lastModified: string;
 	    acceptRanges: string;
+	    parts?: FilePart[];
+	    dataOffset?: number;
+	    prefixData?: string;
+	    resolver?: string;
+	    resolverData?: string;
 	    userAgent?: string;
+	    note?: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new FileInfo(source);
@@ -175,9 +381,34 @@ export namespace models {
 	        this.etag = source["etag"];
 	        this.lastModified = source["lastModified"];
 	        this.acceptRanges = source["acceptRanges"];
+	        this.parts = this.convertValues(source["parts"], FilePart);
+	        this.dataOffset = source["dataOffset"];
+	        this.prefixData = source["prefixData"];
+	        this.resolver = source["resolver"];
+	        this.resolverData = source["resolverData"];
 	        this.userAgent = source["userAgent"];
+	        this.note = source["note"];
 	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
 	}
+	
 	export class SystemProxyInfo {
 	    enabled: boolean;
 	    address: string;
@@ -250,6 +481,11 @@ export namespace models {
 	    removeOnDone: boolean;
 	    userAgent?: string;
 	    sourceUrl?: string;
+	    parts?: FilePart[];
+	    dataOffset?: number;
+	    prefixData?: string;
+	    resolver?: string;
+	    resolverData?: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new Task(source);
@@ -283,6 +519,11 @@ export namespace models {
 	        this.removeOnDone = source["removeOnDone"];
 	        this.userAgent = source["userAgent"];
 	        this.sourceUrl = source["sourceUrl"];
+	        this.parts = this.convertValues(source["parts"], FilePart);
+	        this.dataOffset = source["dataOffset"];
+	        this.prefixData = source["prefixData"];
+	        this.resolver = source["resolver"];
+	        this.resolverData = source["resolverData"];
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {

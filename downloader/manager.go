@@ -39,19 +39,95 @@ type Manager struct {
 	dirty  map[string]bool
 	stopCh chan struct{}
 	once   sync.Once
+
+	// resolvers 多段下载的地址重签发器，按标识索引。
+	//
+	// B 站等站点的下载地址带时效签名，过期后需要重新签发；
+	// 任务只记录标识与参数，重启后据此找回签发逻辑。
+	resolvers map[string]func(data string) ([]models.FilePart, error)
+
+	// postProcessors 下载完成后的本地修复器，按标识索引。
+	//
+	// 有些站点的文件由多段远端数据拼成，本地生成的文件头与远端数据
+	// 需要在下载完成后做一次本地修正（例如修正分片 MP4 的轨道号）。
+	// 标识与 Resolver 共用，参数同样取自任务的 ResolverData。
+	postProcessors map[string]func(data string, path string, parts []models.FilePart) error
 }
 
 // NewManager 创建任务管理器
 func NewManager(cfg *config.Config, st *store.Store) *Manager {
 	m := &Manager{
-		tasks:  make(map[string]*Task),
-		cfg:    cfg,
-		st:     st,
-		global: NewLimiter(cfg.Connection.GlobalLimit),
-		dirty:  make(map[string]bool),
-		stopCh: make(chan struct{}),
+		tasks:          make(map[string]*Task),
+		cfg:            cfg,
+		st:             st,
+		global:         NewLimiter(cfg.Connection.GlobalLimit),
+		dirty:          make(map[string]bool),
+		stopCh:         make(chan struct{}),
+		resolvers:      make(map[string]func(data string) ([]models.FilePart, error)),
+		postProcessors: make(map[string]func(data string, path string, parts []models.FilePart) error),
 	}
 	return m
+}
+
+// SetResolver 注册多段下载的地址重签发器。
+//
+// name 与任务模型里的 Resolver 对应；data 是任务持久化的 ResolverData，
+// 签发器据此还原出下载所需的参数（视频号、分 P、清晰度等）。
+func (m *Manager) SetResolver(name string, fn func(data string) ([]models.FilePart, error)) {
+	if name == "" || fn == nil {
+		return
+	}
+	m.mu.Lock()
+	m.resolvers[name] = fn
+	m.mu.Unlock()
+}
+
+// resolveFunc 为任务取出对应的地址重签发器
+func (m *Manager) resolveFunc(model *models.Task) func() ([]models.FilePart, error) {
+	if model == nil || model.Resolver == "" {
+		return nil
+	}
+	m.mu.RLock()
+	fn := m.resolvers[model.Resolver]
+	m.mu.RUnlock()
+	if fn == nil {
+		return nil
+	}
+	data := model.ResolverData
+	return func() ([]models.FilePart, error) {
+		return fn(data)
+	}
+}
+
+// SetPostProcessor 注册下载完成后的本地修复器。
+//
+// name 与任务模型里的 Resolver 对应；data 是任务持久化的 ResolverData，
+// path 是最终文件路径，parts 是该任务的分片布局。
+func (m *Manager) SetPostProcessor(name string, fn func(data string, path string, parts []models.FilePart) error) {
+	if name == "" || fn == nil {
+		return
+	}
+	m.mu.Lock()
+	m.postProcessors[name] = fn
+	m.mu.Unlock()
+}
+
+// postProcessFunc 为任务取出对应的本地修复器
+func (m *Manager) postProcessFunc(model *models.Task) func(string) error {
+	if model == nil || model.Resolver == "" {
+		return nil
+	}
+	m.mu.RLock()
+	fn := m.postProcessors[model.Resolver]
+	m.mu.RUnlock()
+	if fn == nil {
+		return nil
+	}
+	data := model.ResolverData
+	parts := model.Parts
+	return func(path string) error {
+		return fn(data, path, parts)
+	}
 }
 
 // SetEmitter 设置事件发送器
@@ -198,6 +274,11 @@ func (m *Manager) Add(info *models.FileInfo, opts Options, category, savePath st
 		CompleteAction: opts.CompleteAction,
 		PlaySound:      opts.PlaySound,
 		RemoveOnDone:   opts.RemoveOnDone,
+		Parts:          info.Parts,
+		DataOffset:     info.DataOffset,
+		PrefixData:     info.PrefixData,
+		Resolver:       info.Resolver,
+		ResolverData:   info.ResolverData,
 	}
 	// 存在二次跳转时改用真实地址下载。
 	//
@@ -214,6 +295,13 @@ func (m *Manager) Add(info *models.FileInfo, opts Options, category, savePath st
 		opts.RequestOptions.UserAgent = info.UserAgent
 	}
 	model.UserAgent = opts.RequestOptions.UserAgent
+
+	// 多段下载：挂上地址重签发器，远端签名过期时可自动续上
+	if len(model.Parts) > 0 {
+		opts.ResolveParts = m.resolveFunc(model)
+	}
+	// 下载完成后可能需要对本地文件做一次修正（例如分片 MP4 的轨道号）
+	opts.PostProcess = m.postProcessFunc(model)
 
 	t, err := NewTask(model, m.cfg, opts, m.global)
 	if err != nil {
@@ -433,6 +521,12 @@ func (m *Manager) Load() {
 		if model.UserAgent != "" {
 			opts.RequestOptions.UserAgent = model.UserAgent
 		}
+		// 多段下载：重新挂上地址重签发器，签名过期后可自动续上
+		if len(model.Parts) > 0 {
+			opts.ResolveParts = m.resolveFunc(model)
+		}
+		// 下载完成后可能需要对本地文件做一次修正
+		opts.PostProcess = m.postProcessFunc(model)
 		t, err := NewTask(model, m.cfg, opts, m.global)
 		if err != nil {
 			continue

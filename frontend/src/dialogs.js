@@ -5,6 +5,43 @@ import { applyTheme, normalizeTheme, THEME_DARK, THEME_LIGHT } from "./theme.js"
 
 const $ = (id) => document.getElementById(id);
 
+// ---- Bilibili ----
+
+// biliState 保存 Bilibili 页的临时状态
+const biliState = {
+    // parsed 最近一次解析结果
+    parsed: null,
+    // parsedURL parsed 对应的链接，换链接后需要重新解析
+    parsedURL: "",
+    // qrTimer 二维码轮询定时器
+    qrTimer: null,
+};
+
+// BILI_QUALITY 清晰度编号与名称的对应关系（与后端 bilibili.QualityName 保持一致）
+const BILI_QUALITY = {
+    6: "240P 极速",
+    16: "360P 流畅",
+    32: "480P 清晰",
+    64: "720P 高清",
+    74: "720P 60帧",
+    80: "1080P 高清",
+    112: "1080P 高码率",
+    116: "1080P 60帧",
+    120: "4K 超清",
+    125: "HDR 真彩",
+    126: "杜比视界",
+    127: "8K 超高清",
+    129: "杜比全景声",
+};
+
+// BILI_QR_STATUS 二维码登录状态文案
+const BILI_QR_STATUS = {
+    0: "登录成功",
+    86038: "二维码已失效，请重新获取",
+    86090: "已扫码，请在手机上确认登录",
+    86101: "等待扫码…",
+};
+
 function splitPath(filePath) {
     const trimmed = (filePath || "").replace(/[\\/]+$/, "");
     const idx = Math.max(trimmed.lastIndexOf("\\"), trimmed.lastIndexOf("/"));
@@ -67,11 +104,12 @@ export function initDialogs() {
     document.querySelectorAll("[data-close]").forEach((btn) => {
         btn.addEventListener("click", () => {
             if (btn.dataset.close === "modal-options") revertThemePreview();
+            if (btn.dataset.close === "modal-bili-qr") stopBiliQRPoll();
             closeModal(btn.dataset.close);
         });
     });
 
-    const noBackdropClose = new Set(["modal-confirm", "modal-new-task", "modal-file-info"]);
+    const noBackdropClose = new Set(["modal-confirm", "modal-new-task", "modal-file-info", "modal-bili-qr"]);
     document.querySelectorAll(".modal").forEach((modal) => {
         modal.addEventListener("mousedown", (e) => {
             if (e.target === modal && !noBackdropClose.has(modal.id)) {
@@ -86,6 +124,15 @@ export function initDialogs() {
     $("nt-url").addEventListener("keydown", (e) => {
         if (e.key === "Enter") onNewTaskConfirm();
     });
+    // 新建任务分页：通用 / Bilibili / YouTube
+    document.querySelectorAll("#nt-tabs .tab").forEach((tab) => {
+        tab.addEventListener("click", () => switchNewTaskTab(tab.dataset.ntab));
+    });
+    $("bili-parse").addEventListener("click", parseBili);
+    $("bili-url").addEventListener("keydown", (e) => {
+        if (e.key === "Enter") parseBili();
+    });
+    $("bili-account").addEventListener("click", onBiliAccountClick);
 
     // ---- 文件信息 ----
     $("fi-browse").addEventListener("click", async () => {
@@ -151,11 +198,51 @@ export function openNewTask() {
     $("nt-referer").value = "";
     $("nt-error").textContent = "";
     $("nt-auth").open = false;
+
+    // Bilibili 页状态重置
+    $("bili-url").value = "";
+    $("bili-error").textContent = "";
+    $("bili-result").classList.add("hidden");
+    $("bili-title").textContent = "";
+    $("bili-sub").textContent = "";
+    setBiliCover("");
+    $("bili-page").innerHTML = "";
+    $("bili-quality").innerHTML = "";
+    $("bili-hint").textContent = "";
+    biliState.parsed = null;
+    biliState.parsedURL = "";
+
+    switchNewTaskTab("general");
     openModal("modal-new-task");
     setTimeout(() => $("nt-url").focus(), 30);
+
+    // 登录状态异步刷新，不阻塞弹窗打开
+    refreshBiliAccount();
+}
+
+// ---- 新建任务分页 ----
+
+// switchNewTaskTab 切换新建任务弹窗的分页
+export function switchNewTaskTab(name) {
+    document.querySelectorAll("#nt-tabs .tab").forEach((t) => {
+        t.classList.toggle("active", t.dataset.ntab === name);
+    });
+    document.querySelectorAll(".nt-page").forEach((p) => {
+        p.classList.toggle("active", p.dataset.npage === name);
+    });
+    if (name === "bilibili") {
+        refreshBiliAccount();
+    }
 }
 
 async function onNewTaskConfirm() {
+    if (currentNewTaskTab() === "bilibili") {
+        return confirmBiliTask();
+    }
+    if (currentNewTaskTab() === "youtube") {
+        toast("YouTube 支持正在开发中", true);
+        return;
+    }
     const url = $("nt-url").value.trim();
     const err = $("nt-error");
     err.textContent = "";
@@ -198,6 +285,12 @@ async function onNewTaskConfirm() {
     }
 }
 
+// currentNewTaskTab 取当前选中的分页
+function currentNewTaskTab() {
+    const active = document.querySelector("#nt-tabs .tab.active");
+    return active ? active.dataset.ntab : "general";
+}
+
 function refreshFileType() {
     const name = $("fi-filename").value.trim() || state.pending?.info?.fileName || "";
     const contentType = state.pending?.info?.contentType;
@@ -214,6 +307,10 @@ async function fillFileInfo(info) {
     const fileName = info.fileName || "";
     $("fi-filename").value = fileName;
     $("fi-size").textContent = info.totalSize > 0 ? formatSize(info.totalSize) : "未知";
+    // 服务端降级画质等情况的提示
+    const note = info.note || "";
+    $("fi-note").textContent = note;
+    $("fi-note-row").classList.toggle("hidden", !note);
     refreshFileType();
 
     const opts = state.options;
@@ -437,6 +534,264 @@ export function errorText(e) {
     if (!e) return "未知错误";
     const msg = typeof e === "string" ? e : e.message || String(e);
     return msg.replace(/^Error:\s*/, "");
+}
+
+// ============================================================
+// Bilibili
+// ============================================================
+
+// refreshBiliAccount 刷新顶部登录状态
+async function refreshBiliAccount() {
+    const el = $("bili-account");
+    if (!el) return;
+    try {
+        const acc = await api.biliAccount();
+        if (acc && acc.login) {
+            el.className = "bili-account logged";
+            el.textContent = (acc.vip ? "大会员 · " : "") + (acc.uname || "已登录");
+            el.title = acc.vip ? "点击退出登录" : "点击退出登录";
+        } else {
+            el.className = "bili-account";
+            el.textContent = "未登录 · 点击扫码登录";
+            el.title = "扫码登录后可下载大会员画质";
+        }
+    } catch (e) {
+        el.className = "bili-account";
+        el.textContent = "未登录 · 点击扫码登录";
+        el.title = "获取登录状态失败：" + errorText(e);
+    }
+}
+
+// onBiliAccountClick 点击登录状态条：未登录则拉起扫码，已登录则退出
+async function onBiliAccountClick() {
+    const el = $("bili-account");
+    if (el && el.classList.contains("logged")) {
+        const ok = await confirmDialog("退出登录", "确定要退出 Bilibili 登录吗？", "退出");
+        if (!ok) return;
+        try {
+            await api.biliLogout();
+            toast("已退出登录");
+            refreshBiliAccount();
+        } catch (e) {
+            toast(errorText(e), true);
+        }
+        return;
+    }
+    openBiliQR();
+}
+
+// openBiliQR 打开扫码登录弹窗并开始轮询
+async function openBiliQR() {
+    const img = $("bili-qr-img");
+    const status = $("bili-qr-status");
+    img.removeAttribute("src");
+    status.textContent = "正在获取二维码…";
+    openModal("modal-bili-qr");
+
+    let qr;
+    try {
+        qr = await api.biliGenerateQR();
+    } catch (e) {
+        status.textContent = "获取二维码失败：" + errorText(e);
+        return;
+    }
+    img.src = "data:image/png;base64," + (qr.image || "");
+    status.textContent = "等待扫码…";
+    startBiliQRPoll(qr.key);
+}
+
+// startBiliQRPoll 轮询扫码状态
+function startBiliQRPoll(key) {
+    stopBiliQRPoll();
+    const status = $("bili-qr-status");
+    let attempts = 0;
+    biliState.qrTimer = setInterval(async () => {
+        attempts++;
+        if (attempts > 90) {
+            stopBiliQRPoll();
+            status.textContent = "二维码已超时，请重新获取";
+            return;
+        }
+        let res;
+        try {
+            res = await api.biliPollQR(key);
+        } catch (e) {
+            status.textContent = "查询状态失败：" + errorText(e);
+            return;
+        }
+        if (res.success) {
+            stopBiliQRPoll();
+            status.textContent = "登录成功";
+            closeModal("modal-bili-qr");
+            toast("Bilibili 登录成功");
+            refreshBiliAccount();
+            // 登录后重新解析，已选的高画质此时才可用
+            if (biliState.parsed) {
+                parseBili();
+            }
+            return;
+        }
+        // 终态失败：凭据无效、二维码失效等。
+        // 必须停轮询，否则会一直轮询到二维码过期，
+        // 把真实原因覆盖成「二维码已失效」。
+        if (res.status === 0 || res.status === 86038) {
+            stopBiliQRPoll();
+            status.textContent =
+                res.message ||
+                (res.status === 86038 ? "二维码已失效，请重新获取" : "登录失败，请重新获取二维码");
+            return;
+        }
+        status.textContent = res.message || BILI_QR_STATUS[res.status] || "等待扫码…";
+    }, 2000);
+}
+
+// stopBiliQRPoll 停止轮询
+function stopBiliQRPoll() {
+    if (biliState.qrTimer) {
+        clearInterval(biliState.qrTimer);
+        biliState.qrTimer = null;
+    }
+}
+
+// setBiliCover 设置封面图。
+//
+// 封面加载失败时清掉 src，避免界面上留下裂图图标
+// （地址失效、CDN 节点不通等情况都可能出现）。
+function setBiliCover(src) {
+    const img = $("bili-cover");
+    img.onerror = () => img.removeAttribute("src");
+    if (src) {
+        img.src = src;
+    } else {
+        img.removeAttribute("src");
+    }
+}
+
+// parseBili 解析 Bilibili 视频，填充分 P 与清晰度
+export async function parseBili() {
+    const url = $("bili-url").value.trim();
+    const err = $("bili-error");
+    err.textContent = "";
+    if (!url) {
+        err.textContent = "请输入视频链接或 BV 号";
+        return;
+    }
+    const btn = $("bili-parse");
+    btn.disabled = true;
+    btn.textContent = "解析中…";
+    try {
+        const res = await api.biliParse(url, 0);
+        biliState.parsed = res;
+        biliState.parsedURL = url;
+
+        $("bili-title").textContent = res.title || "";
+        const owner = res.owner || "";
+        const dur = res.duration > 0 ? formatVideoDuration(res.duration) : "";
+        $("bili-sub").textContent = [owner, dur].filter(Boolean).join(" · ");
+        setBiliCover(res.cover || "");
+
+        // 分 P
+        const pageSel = $("bili-page");
+        pageSel.innerHTML = "";
+        (res.pages || []).forEach((p, i) => {
+            const opt = document.createElement("option");
+            opt.value = String(p.page);
+            const label = res.pages.length > 1 ? `P${p.page} ${p.title || ""}` : p.title || `P${p.page}`;
+            opt.textContent = label.trim();
+            opt.selected = p.page === res.currentPage;
+            pageSel.appendChild(opt);
+        });
+
+        // 清晰度
+        const qSel = $("bili-quality");
+        qSel.innerHTML = "";
+        (res.qualities || []).forEach((q) => {
+            const opt = document.createElement("option");
+            opt.value = String(q);
+            opt.textContent = BILI_QUALITY[q] || `画质 ${q}`;
+            qSel.appendChild(opt);
+        });
+        // 默认选中最高可用清晰度（列表已按从高到低排列）
+        if (qSel.options.length > 0) {
+            qSel.selectedIndex = 0;
+        }
+
+        $("bili-result").classList.remove("hidden");
+        $("bili-hint").textContent = res.login
+            ? "已登录，可使用账号权限内的高画质。"
+            : "未登录只能获取 720P 及以下，登录大会员账号可下载 4K / 杜比视界等画质。";
+        refreshBiliAccount();
+    } catch (e) {
+        $("bili-result").classList.add("hidden");
+        biliState.parsed = null;
+        biliState.parsedURL = "";
+        err.textContent = errorText(e);
+    } finally {
+        btn.disabled = false;
+        btn.textContent = "解析";
+    }
+}
+
+// confirmBiliTask 生成下载计划并进入「下载文件信息」弹窗
+async function confirmBiliTask() {
+    const url = $("bili-url").value.trim();
+    const err = $("bili-error");
+    err.textContent = "";
+    if (!url) {
+        err.textContent = "请输入视频链接或 BV 号";
+        return;
+    }
+
+    const btn = $("nt-ok");
+    btn.disabled = true;
+    btn.textContent = "解析中…";
+    // 先记下用户选的清晰度，重新解析会重置下拉框
+    const chosen = parseInt($("bili-quality").value, 10) || 0;
+    try {
+        // 还没解析过、或换了链接时先解析一次，
+        // 否则拿不到用户可见的清晰度列表，只能用默认档位。
+        if (!biliState.parsed || biliState.parsedURL !== url) {
+            await parseBili();
+            if (!biliState.parsed) {
+                return;
+            }
+            // 恢复用户原先选的清晰度
+            if (chosen > 0) {
+                $("bili-quality").value = String(chosen);
+            }
+        }
+        const page = parseInt($("bili-page").value, 10) || 1;
+        const qn = parseInt($("bili-quality").value, 10) || 64;
+
+        const info = await api.biliBuildPlan(url, page, qn);
+        state.pending = {
+            info,
+            auth: {
+                username: "",
+                password: "",
+                cookie: "",
+                referer: "https://www.bilibili.com/",
+            },
+        };
+        await fillFileInfo(info);
+        closeModal("modal-new-task");
+        openModal("modal-file-info");
+    } catch (e) {
+        err.textContent = errorText(e);
+    } finally {
+        btn.disabled = false;
+        btn.textContent = "确定";
+    }
+}
+
+// formatVideoDuration 秒数转 mm:ss / hh:mm:ss
+function formatVideoDuration(sec) {
+    if (!sec || sec < 0) return "";
+    const s = Math.floor(sec % 60);
+    const m = Math.floor((sec / 60) % 60);
+    const h = Math.floor(sec / 3600);
+    const pad = (n) => String(n).padStart(2, "0");
+    return h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${m}:${pad(s)}`;
 }
 
 function clamp(v, min, max) {
