@@ -49,9 +49,13 @@ type Manager struct {
 	// postProcessors 下载完成后的本地修复器，按标识索引。
 	//
 	// 有些站点的文件由多段远端数据拼成，本地生成的文件头与远端数据
-	// 需要在下载完成后做一次本地修正（例如修正分片 MP4 的轨道号）。
+	// 需要在下载完成后做一次本地修正（例如修正分片 MP4 的轨道号）；
+	// YouTube 的 2K/4K 则要把 webm 视频流与音频流合成为 MP4。
 	// 标识与 Resolver 共用，参数同样取自任务的 ResolverData。
-	postProcessors map[string]func(data string, path string, parts []models.FilePart) error
+	//
+	// 返回值是修复后的最终文件路径：与传入路径不同的话，
+	// 任务的文件名与大小会按新文件更新。
+	postProcessors map[string]func(data string, path string, parts []models.FilePart, report func(string)) (string, error)
 }
 
 // NewManager 创建任务管理器
@@ -64,7 +68,7 @@ func NewManager(cfg *config.Config, st *store.Store) *Manager {
 		dirty:          make(map[string]bool),
 		stopCh:         make(chan struct{}),
 		resolvers:      make(map[string]func(data string) ([]models.FilePart, error)),
-		postProcessors: make(map[string]func(data string, path string, parts []models.FilePart) error),
+		postProcessors: make(map[string]func(data string, path string, parts []models.FilePart, report func(string)) (string, error)),
 	}
 	return m
 }
@@ -103,7 +107,9 @@ func (m *Manager) resolveFunc(model *models.Task) func() ([]models.FilePart, err
 //
 // name 与任务模型里的 Resolver 对应；data 是任务持久化的 ResolverData，
 // path 是最终文件路径，parts 是该任务的分片布局。
-func (m *Manager) SetPostProcessor(name string, fn func(data string, path string, parts []models.FilePart) error) {
+// report 用于汇报修复过程的进度（例如「正在合成 MP4…」）。
+// 返回值是修复后的最终文件路径（为空表示沿用原路径）。
+func (m *Manager) SetPostProcessor(name string, fn func(data string, path string, parts []models.FilePart, report func(string)) (string, error)) {
 	if name == "" || fn == nil {
 		return
 	}
@@ -113,7 +119,7 @@ func (m *Manager) SetPostProcessor(name string, fn func(data string, path string
 }
 
 // postProcessFunc 为任务取出对应的本地修复器
-func (m *Manager) postProcessFunc(model *models.Task) func(string) error {
+func (m *Manager) postProcessFunc(model *models.Task) func(string, func(string)) (string, error) {
 	if model == nil || model.Resolver == "" {
 		return nil
 	}
@@ -125,8 +131,8 @@ func (m *Manager) postProcessFunc(model *models.Task) func(string) error {
 	}
 	data := model.ResolverData
 	parts := model.Parts
-	return func(path string) error {
-		return fn(data, path, parts)
+	return func(path string, report func(string)) (string, error) {
+		return fn(data, path, parts, report)
 	}
 }
 

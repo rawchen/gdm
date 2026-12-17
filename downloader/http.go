@@ -65,8 +65,8 @@ func (o RequestOptions) variants() []RequestOptions {
 // 聚合速度会掉到「剩余存活连接」的水平且再也无法恢复。
 //
 // 这里在每次读取前把「读截止时间」设为「外部截止时间」与「空闲超时」的较早者：
-//  - 用读截止时间而不是每次分配一个定时器，避免在高速下载时产生大量定时器对象；
-//  - 与外部截止时间取较早者，保证 TLS 握手超时等既有保护不会被削弱。
+//   - 用读截止时间而不是每次分配一个定时器，避免在高速下载时产生大量定时器对象；
+//   - 与外部截止时间取较早者，保证 TLS 握手超时等既有保护不会被削弱。
 type idleTimeoutConn struct {
 	net.Conn
 	idle time.Duration
@@ -115,6 +115,43 @@ func (c *idleTimeoutConn) SetDeadline(t time.Time) error {
 	c.deadline = t
 	c.mu.Unlock()
 	return c.Conn.SetDeadline(t)
+}
+
+// NewHTTPClient 按配置创建一个 HTTP 客户端（代理 / 超时）。
+//
+// 供本包之外的模块（如 YouTube 解析）复用同一套代理策略，
+// 避免每个模块各写一套、导致代理行为与主下载流程不一致。
+func NewHTTPClient(cfg *config.Config) (*http.Client, error) {
+	return newHTTPClient(cfg)
+}
+
+// ProxyAddress 返回当前生效的代理地址（形如 http://127.0.0.1:7897）。
+//
+// 空字符串表示没有可用代理。
+// 外部子进程（如 yt-dlp）无法继承 Go 端的代理配置，需要显式拿到这个地址。
+func ProxyAddress(cfg *config.Config) string {
+	if cfg == nil {
+		return ""
+	}
+	switch cfg.Proxy.Type {
+	case config.ProxyManual:
+		if cfg.Proxy.Host == "" {
+			return ""
+		}
+		proto := strings.ToLower(strings.TrimSpace(cfg.Proxy.Protocol))
+		if proto == "" {
+			proto = "http"
+		}
+		addr := net.JoinHostPort(cfg.Proxy.Host, strconv.Itoa(cfg.Proxy.Port))
+		if proto == "socks" || proto == "socks5" {
+			return "socks5://" + addr
+		}
+		return "http://" + addr
+	case config.ProxySystem:
+		info := DetectSystemProxy()
+		return strings.TrimSpace(info.Address)
+	}
+	return ""
 }
 
 // newHTTPClient 根据配置构建 HTTP 客户端（代理 / 超时）
@@ -192,7 +229,7 @@ func newHTTPClient(cfg *config.Config) (*http.Client, error) {
 	}
 
 	return &http.Client{
-		Transport: transport,
+		Transport:     transport,
 		CheckRedirect: stripAutoReferer,
 	}, nil
 }

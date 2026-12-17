@@ -25,6 +25,7 @@ export const api = {
     setTheme: (theme) => App.SetTheme(theme),
     selectDirectory: (dir) => App.SelectDirectory(dir),
     selectFile: (title, dir) => App.SelectFile(title, dir),
+    selectCookieFile: (dir) => App.SelectCookieFile(dir),
     saveFileDialog: (title, dir, name) => App.SaveFileDialog(title, dir, name),
     openPath: (path, reveal) => App.OpenPath(path, reveal),
     shutdown: () => App.Shutdown(),
@@ -43,6 +44,13 @@ export const api = {
     biliAccount: () => App.BiliAccount(),
     biliParse: (url, page) => App.BiliParse(url, page),
     biliBuildPlan: (url, page, qn) => App.BiliBuildPlan(url, page, qn),
+
+    // ---- YouTube ----
+    youtubeKernelStatus: () => App.YoutubeKernelStatus(),
+    youtubeInstallKernel: () => App.YoutubeInstallKernel(),
+    youtubeCookieStatus: (path) => App.YoutubeCookieStatus(path),
+    youtubeParse: (url) => App.YoutubeParse(url),
+    youtubeBuildPlan: (url, quality) => App.YoutubeBuildPlan(url, quality),
 };
 
 export { EventsOn, WindowSetTitle };

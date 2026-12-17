@@ -237,14 +237,14 @@ func (a *App) registerBiliResolver() {
 	// 音频换一个号，而分片数据在远端没法逐字节改写，只能下载完成后本地修正。
 	// 不修正的话播放器会把音频样本并进视频轨道：听不到声音，
 	// 且视频轨的时间轴在音频起点处回退到 0（播放时跳回开头）。
-	a.manager.SetPostProcessor(bilibili.ResolverName, func(data string, path string, parts []models.FilePart) error {
+	a.manager.SetPostProcessor(bilibili.ResolverName, func(data string, path string, parts []models.FilePart, report func(string)) (string, error) {
 		var spec bilibili.Spec
 		if err := json.Unmarshal([]byte(data), &spec); err != nil {
-			return fmt.Errorf("解析 B 站下载参数失败: %w", err)
+			return "", fmt.Errorf("解析 B 站下载参数失败: %w", err)
 		}
 		if spec.FragmentFix == nil {
-			return nil
+			return "", nil
 		}
-		return bilibili.ApplyFragmentFix(path, parts, *spec.FragmentFix)
+		return "", bilibili.ApplyFragmentFix(path, parts, *spec.FragmentFix)
 	})
 }

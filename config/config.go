@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 )
 
 // ProxyType 代理类型
@@ -69,6 +70,32 @@ type CompleteConfig struct {
 	RemoveOnDone   bool   `json:"removeOnDone"`
 }
 
+// YoutubeConfig YouTube 解析相关配置
+type YoutubeConfig struct {
+	// ToolsDir 历史遗留：旧版本允许手动指定解析内核目录。
+	//
+	// 新版界面不再提供该项，内核目录由程序自己决定
+	// （Windows 为 %LOCALAPPDATA%\GDM\tools，其余平台为 ~/GDM/tools）；
+	// 这里只保留旧配置里的值，老用户已指定过的目录依然生效。
+	ToolsDir string `json:"toolsDir"`
+	// PreferredQuality 默认清晰度（如 "1080p"）；为空表示始终选最高可用。
+	PreferredQuality string `json:"preferredQuality"`
+	// ExtraArgs 传给 yt-dlp 的额外参数（空格分隔），
+	// 例如 "--merge-output-format mp4 --retries 5"。
+	ExtraArgs string `json:"extraArgs"`
+	// CookiesFile Cookie 文件路径（Netscape 格式的 cookies.txt）。
+	//
+	// 新版 Chrome 的 Cookie 库启用了应用绑定加密，yt-dlp 读不出来，
+	// --cookies-from-browser chrome 会直接失败；
+	// 所以支持用户指定一个自己导出的 cookies.txt，解析时用 --cookies 传给它。
+	CookiesFile string `json:"cookiesFile"`
+	// FfmpegPath 历史遗留：旧版本允许手动指定 ffmpeg 可执行文件路径。
+	//
+	// 新版界面不再提供该项，ffmpeg 统一自动检测：内核目录 → 系统 PATH；
+	// 这里只保留旧配置里的值，老用户已填的路径依然生效。
+	FfmpegPath string `json:"ffmpegPath"`
+}
+
 // Config 应用配置
 type Config struct {
 	General    GeneralConfig    `json:"general"`
@@ -76,6 +103,7 @@ type Config struct {
 	Download   DownloadConfig   `json:"download"`
 	Complete   CompleteConfig   `json:"complete"`
 	Proxy      ProxyConfig      `json:"proxy"`
+	Youtube    YoutubeConfig    `json:"youtube"`
 
 	path string
 }
@@ -114,6 +142,12 @@ func Default() *Config {
 			RemoveOnDone:   false,
 		},
 		Proxy: ProxyConfig{Type: ProxySystem},
+		Youtube: YoutubeConfig{
+			ToolsDir:         "",
+			PreferredQuality: "",
+			ExtraArgs:        "",
+			CookiesFile:      "",
+		},
 	}
 }
 
@@ -189,6 +223,13 @@ func Load() (*Config, error) {
 	c.General.Theme = NormalizeTheme(c.General.Theme)
 	// 旧配置文件里没有 proxy 字段（或 type 为空），统一回退到系统代理
 	c.Proxy.Type = NormalizeProxyType(c.Proxy.Type)
+	// 旧配置文件里没有 youtube 段，字段留空即可：
+	// ToolsDir 为空表示使用默认目录，ExtraArgs 为空表示不追加额外参数
+	c.Youtube.ToolsDir = strings.TrimSpace(c.Youtube.ToolsDir)
+	c.Youtube.ExtraArgs = strings.TrimSpace(c.Youtube.ExtraArgs)
+	c.Youtube.PreferredQuality = strings.TrimSpace(c.Youtube.PreferredQuality)
+	c.Youtube.CookiesFile = strings.TrimSpace(c.Youtube.CookiesFile)
+	c.Youtube.FfmpegPath = strings.TrimSpace(c.Youtube.FfmpegPath)
 	return c, nil
 }
 
@@ -251,5 +292,6 @@ func (c *Config) Apply(other *Config) error {
 	c.Download = other.Download
 	c.Complete = other.Complete
 	c.Proxy = other.Proxy
+	c.Youtube = other.Youtube
 	return c.Save()
 }

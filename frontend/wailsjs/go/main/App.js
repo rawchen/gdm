@@ -114,6 +114,10 @@ export function SaveOptions(arg1) {
   return window['go']['main']['App']['SaveOptions'](arg1);
 }
 
+export function SelectCookieFile(arg1) {
+  return window['go']['main']['App']['SelectCookieFile'](arg1);
+}
+
 export function SelectDirectory(arg1) {
   return window['go']['main']['App']['SelectDirectory'](arg1);
 }
@@ -156,4 +160,24 @@ export function StartTask(arg1) {
 
 export function StopClipboardMonitor() {
   return window['go']['main']['App']['StopClipboardMonitor']();
+}
+
+export function YoutubeBuildPlan(arg1, arg2) {
+  return window['go']['main']['App']['YoutubeBuildPlan'](arg1, arg2);
+}
+
+export function YoutubeCookieStatus(arg1) {
+  return window['go']['main']['App']['YoutubeCookieStatus'](arg1);
+}
+
+export function YoutubeInstallKernel() {
+  return window['go']['main']['App']['YoutubeInstallKernel']();
+}
+
+export function YoutubeKernelStatus() {
+  return window['go']['main']['App']['YoutubeKernelStatus']();
+}
+
+export function YoutubeParse(arg1) {
+  return window['go']['main']['App']['YoutubeParse'](arg1);
 }

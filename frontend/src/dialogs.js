@@ -1,5 +1,5 @@
 import { state, emit } from "./store.js";
-import { api } from "./api.js";
+import { api, EventsOn } from "./api.js";
 import { fileIcon, fileType, formatSize } from "./format.js";
 import { applyTheme, normalizeTheme, THEME_DARK, THEME_LIGHT } from "./theme.js";
 
@@ -15,6 +15,22 @@ const biliState = {
     parsedURL: "",
     // qrTimer 二维码轮询定时器
     qrTimer: null,
+};
+
+// ---- YouTube ----
+
+// ytState 保存 YouTube 页与解析内核的临时状态
+const ytState = {
+    // parsed 最近一次解析结果
+    parsed: null,
+    // parsedURL parsed 对应的链接，换链接后需要重新解析
+    parsedURL: "",
+    // kernel 最近一次检测到的内核状态
+    kernel: null,
+    // installing 是否正在安装内核
+    installing: false,
+    // kernelSkipped 本次安装中因为「已经装好」而跳过的组件
+    kernelSkipped: [],
 };
 
 // BILI_QUALITY 清晰度编号与名称的对应关系（与后端 bilibili.QualityName 保持一致）
@@ -134,6 +150,37 @@ export function initDialogs() {
     });
     $("bili-account").addEventListener("click", onBiliAccountClick);
 
+    // ---- YouTube ----
+    $("yt-parse").addEventListener("click", parseYt);
+    $("yt-url").addEventListener("keydown", (e) => {
+        if (e.key === "Enter") parseYt();
+    });
+    $("yt-kernel").addEventListener("click", openKernelSettings);
+    $("opt-yt-install").addEventListener("click", installKernel);
+    // Cookie 文件：自己挑一个导出的 cookies.txt
+    $("opt-yt-cookies-browse").addEventListener("click", async () => {
+        const cur = $("opt-yt-cookies").value.trim();
+        // 默认停在当前文件所在目录
+        const dir = splitPath(cur).dir || "";
+        const path = await api.selectCookieFile(dir);
+        if (path) {
+            $("opt-yt-cookies").value = path;
+            refreshCookieStatus();
+        }
+    });
+    // 手改路径时也实时校验一下
+    $("opt-yt-cookies").addEventListener("change", refreshCookieStatus);
+    // 内核安装进度由后端推送
+    EventsOn("youtube:kernel", (p) => {
+        if (!p) return;
+        const msg = p.message || `${p.name || ""} ${p.stage || ""}`.trim();
+        showKernelProgress(p.percent || 0, msg);
+        // 已经装好的组件会被后端跳过，这里记下来，装完提示用
+        if (p.skipped && p.name && !ytState.kernelSkipped.includes(p.name)) {
+            ytState.kernelSkipped.push(p.name);
+        }
+    });
+
     // ---- 文件信息 ----
     $("fi-browse").addEventListener("click", async () => {
         const current = splitPath($("fi-path").value);
@@ -212,12 +259,26 @@ export function openNewTask() {
     biliState.parsed = null;
     biliState.parsedURL = "";
 
+    // YouTube 页状态重置
+    $("yt-url").value = "";
+    $("yt-error").textContent = "";
+    $("yt-result").classList.add("hidden");
+    $("yt-title").textContent = "";
+    $("yt-sub").textContent = "";
+    setYtCover("");
+    $("yt-quality").innerHTML = "";
+    $("yt-hint").textContent = "";
+    ytState.parsed = null;
+    ytState.parsedURL = "";
+
     switchNewTaskTab("general");
     openModal("modal-new-task");
     setTimeout(() => $("nt-url").focus(), 30);
 
     // 登录状态异步刷新，不阻塞弹窗打开
     refreshBiliAccount();
+    // 内核状态异步刷新，不阻塞弹窗打开
+    refreshKernelStatus();
 }
 
 // ---- 新建任务分页 ----
@@ -233,6 +294,9 @@ export function switchNewTaskTab(name) {
     if (name === "bilibili") {
         refreshBiliAccount();
     }
+    if (name === "youtube") {
+        refreshKernelStatus();
+    }
 }
 
 async function onNewTaskConfirm() {
@@ -240,8 +304,7 @@ async function onNewTaskConfirm() {
         return confirmBiliTask();
     }
     if (currentNewTaskTab() === "youtube") {
-        toast("YouTube 支持正在开发中", true);
-        return;
+        return confirmYtTask();
     }
     const url = $("nt-url").value.trim();
     const err = $("nt-error");
@@ -405,7 +468,14 @@ export async function openOptions() {
         $("opt-proxy-user").value = cfg.proxy.username || "";
         $("opt-proxy-pass").value = cfg.proxy.password || "";
         toggleProxyManual();
+
+        $("opt-yt-args").value = cfg.youtube?.extraArgs || "";
+        $("opt-yt-cookies").value = cfg.youtube?.cookiesFile || "";
+
         openModal("modal-options");
+        // 内核状态异步刷新，不阻塞弹窗打开
+        refreshKernelStatus();
+        refreshCookieStatus();
     } catch (e) {
         toast(errorText(e), true);
     }
@@ -491,6 +561,10 @@ async function saveOptions() {
     cfg.proxy.port = parseInt($("opt-proxy-port").value, 10) || 0;
     cfg.proxy.username = $("opt-proxy-user").value;
     cfg.proxy.password = $("opt-proxy-pass").value;
+
+    cfg.youtube = cfg.youtube || {};
+    cfg.youtube.extraArgs = $("opt-yt-args").value.trim();
+    cfg.youtube.cookiesFile = $("opt-yt-cookies").value.trim();
 
     // 主题放在副本里提交，保存成功后才写回 state，
     // 这样保存失败时不会把已持久化的主题改丢
@@ -771,6 +845,349 @@ async function confirmBiliTask() {
                 password: "",
                 cookie: "",
                 referer: "https://www.bilibili.com/",
+            },
+        };
+        await fillFileInfo(info);
+        closeModal("modal-new-task");
+        openModal("modal-file-info");
+    } catch (e) {
+        err.textContent = errorText(e);
+    } finally {
+        btn.disabled = false;
+        btn.textContent = "确定";
+    }
+}
+
+// ============================================================
+// YouTube
+// ============================================================
+
+// setYtCover 设置封面图。
+//
+// 封面加载失败时清掉 src，避免界面上留下裂图图标
+// （地址失效、CDN 节点不通等情况都可能出现）。
+function setYtCover(src) {
+    const img = $("yt-cover");
+    img.onerror = () => img.removeAttribute("src");
+    if (src) {
+        img.src = src;
+    } else {
+        img.removeAttribute("src");
+    }
+}
+
+// refreshCookieStatus 校验 Cookie 文件能不能用。
+//
+// 检查的是输入框里的当前值（而不是已保存的配置），
+// 这样用户刚选完文件就能看到结果，不用先保存再重新打开设置。
+async function refreshCookieStatus() {
+    const el = $("opt-yt-cookies-hint");
+    if (!el) return;
+    const path = $("opt-yt-cookies").value.trim();
+    el.className = "hint";
+    if (!path) {
+        el.textContent = "";
+        return;
+    }
+    let st = null;
+    try {
+        st = await api.youtubeCookieStatus(path);
+    } catch (e) {
+        st = null;
+    }
+    if (!st) {
+        el.textContent = "无法检查 Cookie 文件";
+        el.className = "hint err";
+        return;
+    }
+    el.textContent = st.message || "";
+    if (st.valid) {
+        el.className = "hint ok";
+    } else {
+        el.className = "hint warn";
+    }
+}
+
+// refreshKernelStatus 刷新解析内核状态
+async function refreshKernelStatus() {
+    let st = null;
+    try {
+        st = await api.youtubeKernelStatus();
+    } catch (e) {
+        st = null;
+    }
+    ytState.kernel = st;
+    renderKernelStatus();
+    return st;
+}
+
+// renderKernelStatus 渲染内核状态。
+//
+// 新建任务页只显示一个简短角标，设置页则列出每个组件的明细。
+function renderKernelStatus() {
+    const st = ytState.kernel;
+
+    const badge = $("yt-kernel");
+    if (badge) {
+        if (!st) {
+            badge.className = "yt-kernel";
+            badge.textContent = "内核状态未知";
+            badge.title = "";
+        } else if (st.ready) {
+            badge.className = "yt-kernel ready";
+            badge.textContent = "解析内核已就绪";
+            const parts = ["yt-dlp " + (st.ytDlpVersion || ""), st.runtimeKind + " " + (st.runtimeVersion || "")];
+            parts.push(st.ffmpegReady ? "ffmpeg " + (st.ffmpegVersion || "") : "未安装 ffmpeg");
+            badge.title = parts
+                .join(" · ")
+                .trim();
+        } else {
+            badge.className = "yt-kernel missing";
+            badge.textContent = "解析内核未安装 · 点此安装";
+            badge.title = st.message || "";
+        }
+    }
+
+    const status = $("kernel-status");
+    if (status) {
+        if (!st) {
+            status.className = "kernel-status warn";
+            status.textContent = "解析内核状态检测失败。";
+        } else {
+            status.className = "kernel-status " + (st.ready ? "ok" : "warn");
+            status.textContent = st.ready
+                ? (st.ffmpegReady
+                    ? "解析内核已就绪，可以解析 YouTube 视频（含 2K/4K 与 Opus 高音质）。"
+                    : "解析内核已就绪。安装 ffmpeg 后还能下载 2K/4K（AV1 / VP9）与 Opus 高音质。")
+                : st.message || "解析内核未就绪。";
+        }
+    }
+
+    const list = $("kernel-list");
+    if (list) {
+        list.innerHTML = "";
+        // 版本列只显示运行时类型 + 版本号或「未安装」，不再附带分发方式之类的附加说明。
+        const runtimeDetail = st && st.runtimeReady
+            ? [st.runtimeKind, st.runtimeVersion].filter(Boolean).join(" ") || "已安装"
+            : "未安装";
+        const items = [
+            ["yt-dlp", !!(st && st.ytDlpReady), (st && st.ytDlpVersion) || "未安装"],
+            ["JS 运行时", !!(st && st.runtimeReady), runtimeDetail],
+            [
+                "ffmpeg",
+                !!(st && st.ffmpegReady),
+                st && st.ffmpegReady ? st.ffmpegVersion || "已安装" : "未安装",
+            ],
+        ];
+        items.forEach(([name, ok, detail]) => {
+            const row = document.createElement("div");
+            row.className = "kernel-item" + (ok ? " ok" : " missing");
+            const dot = document.createElement("span");
+            dot.className = "kernel-dot";
+            const label = document.createElement("span");
+            label.className = "kernel-name";
+            label.textContent = name;
+            const value = document.createElement("span");
+            value.className = "kernel-detail";
+            value.textContent = detail;
+            row.appendChild(dot);
+            row.appendChild(label);
+            row.appendChild(value);
+            list.appendChild(row);
+        });
+    }
+}
+
+// openKernelSettings 打开设置并切到「解析内核」页
+function openKernelSettings() {
+    openOptions().then(() => {
+        document.querySelectorAll("#opt-tabs .tab").forEach((t) => {
+            t.classList.toggle("active", t.dataset.otab === "kernel");
+        });
+        document.querySelectorAll(".opt-page").forEach((p) => {
+            p.classList.toggle("active", p.dataset.opage === "kernel");
+        });
+    });
+}
+
+// showKernelProgress 显示内核安装进度
+function showKernelProgress(percent, message) {
+    const wrap = $("kernel-progress");
+    if (!wrap) return;
+    wrap.classList.remove("hidden");
+    const pct = Math.max(0, Math.min(100, Number(percent) || 0));
+    $("kernel-bar").style.width = pct + "%";
+    const msg = $("kernel-msg");
+    if (msg) {
+        msg.classList.remove("hidden");
+        msg.textContent = message || "";
+        msg.title = message || "";
+    }
+}
+
+// installKernel 一键安装解析内核（yt-dlp + JS 运行时 + ffmpeg）
+//
+// 只补装缺失的组件：已经装好的会由后端跳过，不会重复下载。
+async function installKernel() {
+    if (ytState.installing) return;
+    ytState.installing = true;
+    ytState.kernelSkipped = [];
+    const btn = $("opt-yt-install");
+    btn.disabled = true;
+    btn.textContent = "安装中…";
+    showKernelProgress(0, "正在检测缺失组件…");
+    try {
+        // Cookie 与额外参数可能刚被改过，先落盘再安装，
+        // 免得装完内核后用的还是旧配置。
+        if (state.options) {
+            state.options.youtube = state.options.youtube || {};
+            state.options.youtube.extraArgs = $("opt-yt-args").value.trim();
+            state.options.youtube.cookiesFile = $("opt-yt-cookies").value.trim();
+            await api.saveOptions(state.options);
+        }
+        await api.youtubeInstallKernel();
+        // 已经装好的组件不用重下，提示里说清楚，避免用户以为白等了
+        const skipped = ytState.kernelSkipped;
+        const msg = skipped.length
+            ? `安装完成（已跳过：${skipped.join("、")}）`
+            : "安装完成";
+        showKernelProgress(100, msg);
+        toast("解析内核" + msg);
+    } catch (e) {
+        showKernelProgress(0, "安装失败：" + errorText(e));
+        toast("解析内核安装失败：" + errorText(e), true);
+    } finally {
+        ytState.installing = false;
+        btn.disabled = false;
+        btn.textContent = "一键安装解析内核";
+        await refreshKernelStatus();
+    }
+}
+
+// parseYt 解析 YouTube 视频，填充清晰度列表
+export async function parseYt() {
+    const url = $("yt-url").value.trim();
+    const err = $("yt-error");
+    err.textContent = "";
+    if (!url) {
+        err.textContent = "请输入视频链接或视频 ID";
+        return;
+    }
+    // 内核没装好就先提示，避免直接抛出一堆底层报错
+    const st = ytState.kernel || (await refreshKernelStatus());
+    if (st && !st.ready) {
+        err.textContent = st.message || "解析内核未就绪，请先在「设置 → 解析内核」中安装。";
+        return;
+    }
+
+    const btn = $("yt-parse");
+    btn.disabled = true;
+    btn.textContent = "解析中…";
+    try {
+        const res = await api.youtubeParse(url);
+        ytState.parsed = res;
+        ytState.parsedURL = url;
+
+        $("yt-title").textContent = res.title || "";
+        const dur = res.duration > 0 ? formatVideoDuration(res.duration) : "";
+        $("yt-sub").textContent = [res.uploader || "", dur].filter(Boolean).join(" · ");
+        setYtCover(res.thumbnail || "");
+
+        const qSel = $("yt-quality");
+        qSel.innerHTML = "";
+        (res.qualities || []).forEach((q) => {
+            const opt = document.createElement("option");
+            opt.value = q.label;
+            // 编码与封装一并标出来：1080p 及以下是原生的 MP4（H.264 + AAC），
+            // 2K/4K 是原生的 WebM（VP9 / AV1 + Opus）
+            const codec = q.codec ? ` ${q.codec}` : "";
+            const container = q.ext ? `·${q.ext.toUpperCase()}` : "";
+            const size = q.size > 0 ? `（约 ${formatSize(q.size)}）` : "";
+            opt.textContent = `${q.label}${codec}${container}${size}`;
+            qSel.appendChild(opt);
+        });
+        if (res.audioOnly) {
+            const opt = document.createElement("option");
+            opt.value = "audio";
+            const label = res.audioOnly.label || "仅音频";
+            opt.textContent = res.audioOnly.size > 0
+                ? `${label}（约 ${formatSize(res.audioOnly.size)}）`
+                : label;
+            qSel.appendChild(opt);
+        }
+        // 默认选中最高可用清晰度（列表已按从高到低排列）
+        if (qSel.options.length > 0) {
+            qSel.selectedIndex = 0;
+        }
+
+        $("yt-result").classList.remove("hidden");
+        const hasFFmpeg = !!(ytState.kernel && ytState.kernel.ffmpegReady);
+        const list = res.qualities || [];
+        const top = list[0];
+        let hint = "";
+        if (list.length > 0) {
+            hint = hasFFmpeg
+                ? "1080p 及以下用 YouTube 原生的 MP4（H.264 + AAC），本地直接合并；2K/4K 用原生的 WebM（VP9 / AV1 + Opus），由 ffmpeg 无损封装，码流不重新编码。"
+                : "只提供 MP4（H.264 + AAC）画质，由本地合并成单个 MP4，全程无需 ffmpeg。安装 ffmpeg 后还能下载 2K/4K 的原生 WebM 画质。";
+        } else {
+            hint = hasFFmpeg
+                ? "该视频没有可用的画质，只能下载音频。"
+                : "该视频没有可用的 H.264 画质，只能下载音频。安装 ffmpeg 后可解锁 2K/4K。";
+        }
+        // 最高画质还不到 4K 时，提示怎么拿到更高画质
+        if (top && top.height < 2160) {
+            hint += ' 若要 4K，可在设置里给 yt-dlp 追加额外参数 --extractor-args "youtube:player_client=tv"（部分视频还需要 Cookie）。';
+        }
+        $("yt-hint").textContent = hint;
+    } catch (e) {
+        $("yt-result").classList.add("hidden");
+        ytState.parsed = null;
+        ytState.parsedURL = "";
+        err.textContent = errorText(e);
+    } finally {
+        btn.disabled = false;
+        btn.textContent = "解析";
+    }
+}
+
+// confirmYtTask 生成下载计划并进入「下载文件信息」弹窗
+async function confirmYtTask() {
+    const url = $("yt-url").value.trim();
+    const err = $("yt-error");
+    err.textContent = "";
+    if (!url) {
+        err.textContent = "请输入视频链接或视频 ID";
+        return;
+    }
+
+    const btn = $("nt-ok");
+    btn.disabled = true;
+    btn.textContent = "解析中…";
+    // 先记下用户选的清晰度，重新解析会重置下拉框
+    const chosen = $("yt-quality").value || "";
+    try {
+        // 还没解析过、或换了链接时先解析一次，
+        // 否则拿不到用户可见的清晰度列表，只能用默认档位。
+        if (!ytState.parsed || ytState.parsedURL !== url) {
+            await parseYt();
+            if (!ytState.parsed) {
+                return;
+            }
+            // 恢复用户原先选的清晰度
+            if (chosen) {
+                $("yt-quality").value = chosen;
+            }
+        }
+        const quality = $("yt-quality").value || "";
+
+        const info = await api.youtubeBuildPlan(url, quality);
+        state.pending = {
+            info,
+            auth: {
+                username: "",
+                password: "",
+                cookie: "",
+                referer: "https://www.youtube.com/",
             },
         };
         await fillFileInfo(info);

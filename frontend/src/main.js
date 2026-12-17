@@ -2,7 +2,7 @@ import "./style.css";
 import { api, EventsOn, WindowSetTitle } from "./api.js";
 import { state, on, emit, upsertTask, removeTask, taskList, filteredTasks, currentTask, selectedTasks } from "./store.js";
 import { formatSize, formatSpeed, formatTime, statusText, percentOf, progressPercentText, remainingText, remainingStatsText, fileIcon, runActionKind, toggleRunText, startActionText } from "./format.js";
-import { initDialogs, openNewTask, openOptions, toast, confirmDialog, switchNewTaskTab, parseBili } from "./dialogs.js";
+import { initDialogs, openNewTask, openOptions, toast, confirmDialog, switchNewTaskTab, parseBili, parseYt } from "./dialogs.js";
 import { initDetails, renderDetails, syncDetailsPane, showDetailsPane, setDetailsPaneHidden } from "./details.js";
 import { applyTableLayout } from "./layout.js";
 import { applyTheme } from "./theme.js";
@@ -792,6 +792,14 @@ function bindEvents() {
             parseBili();
             return;
         }
+        if (isYouTubeUrl(url)) {
+            // YouTube 链接直接切到 YouTube 页并自动解析
+            $("yt-url").value = url;
+            switchNewTaskTab("youtube");
+            modal.classList.add("open");
+            parseYt();
+            return;
+        }
         $("nt-url").value = url;
         modal.classList.add("open");
     });
@@ -840,6 +848,17 @@ function isBiliUrl(url) {
         || /(^|\.)b23\.tv/i.test(s)
         || /(^|\.)acg\.tv/i.test(s)
         || /BV[0-9A-Za-z]{10}/.test(s);
+}
+
+// isYouTubeUrl 判断链接是否指向 YouTube
+//
+// 支持完整链接、短链接与 11 位纯视频 ID。
+function isYouTubeUrl(url) {
+    if (!url) return false;
+    const s = String(url).trim();
+    if (/^[A-Za-z0-9_-]{11}$/.test(s)) return true;
+    return /(^|\.)(youtube\.com|youtube-nocookie\.com|youtu\.be)(\/|$|\?|#|:)/i.test(s)
+        || /(^|\.)youtube\.[a-z]{2,3}(\.[a-z]{2})?(\/|$|\?|#|:)/i.test(s);
 }
 
 document.addEventListener("DOMContentLoaded", init);

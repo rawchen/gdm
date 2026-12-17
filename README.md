@@ -2,7 +2,7 @@
 
 基于 **Go + Wails v2** 的跨平台桌面下载管理器，支持多线程分块下载、断点续传、限速、代理与任务持久化。
 
-编译产物约 **8.2 MB**（Windows x64，`-s -w`），满足 ≤ 10 MB 的体积目标。
+编译产物约 **5.7 MB**（Windows x64，`-s -w`，含前端资源），满足 ≤ 10 MB 的体积目标。
 
 ## 功能概览
 
@@ -16,6 +16,8 @@
 | 列表自适应 | 详情面板展开或窗口较窄时，任务列表按「最后连接时间 → 剩余时间 → 传输速度 → 大小」的顺序自动隐藏次要列，避免内容压在详情面板上；拉宽窗口自动恢复 |
 | 选项 | 常规（开机自启、剪贴板监视、托盘）、连接（线程数 1~32、超时、重试）、下载（起止对话框、UA、保存位置、自动分类、全局限速）、完成（全局完成动作、提示音、完成后从列表移除）、代理（不使用/系统/手动 HTTP·SOCKS5） |
 | 其它 | 导入/导出下载列表、剪贴板下载链接监视、任务与线程状态持久化（JSON）、断点续传 |
+| YouTube 解析 | 一键安装解析内核（yt-dlp + JS 运行时：系统 node 优先，无则装 QuickJS + ffmpeg），支持最高 2160p（4K，VP9/AV1）、1440p 等 2K 画质与 Opus 高音质；纯 Go 合成 MP4，无需系统另装 ffmpeg |
+| Bilibili 解析 | 扫码登录、多段（分 P）下载、清晰度与音质选择 |
 
 ## 目录结构
 
@@ -28,6 +30,22 @@
 ├── config/              # 配置管理（JSON，%APPDATA%/GDM/config.json）
 ├── models/              # Task / Thread / FileInfo / TaskRequest 数据模型
 ├── store/               # 任务与线程状态持久化（JSON，state.json）
+├── youtube.go           # YouTube 解析入口（Wails 绑定 + 下载计划 → 任务）
+├── bili.go              # Bilibili 解析入口（Wails 绑定）
+├── youtube/             # YouTube 解析内核
+│   ├── deps.go          # 内核状态检测（yt-dlp / JS 运行时 / ffmpeg）
+│   ├── kernel.go        # 解析内核安装（yt-dlp + JS 运行时 + ffmpeg，含 SHA256 校验与原子替换）
+│   ├── kernel_ffmpeg.go # ffmpeg 安装（LGPL 构建，解包出可执行文件）
+│   ├── info.go          # 清晰度/音质列表（按编码优先级筛选，标注是否需要 ffmpeg）
+│   ├── plan.go          # 下载计划（直链解析、分段、并发参数）
+│   ├── plan_ffmpeg.go   # ffmpeg 合成计划（整流下载 → 合并 → 转封装 MP4）
+│   ├── ffmpeg.go        # ffmpeg 查找（内核目录 → 系统 PATH）与调用
+│   ├── probe.go         # 视频信息探测
+│   └── cookies.go       # Cookie 解析与注入
+├── remux/               # MP4 字节级 remux（纯 Go，无外部依赖）
+├── mp4frag/             # fMP4 分片解析
+├── mp4flat/             # fMP4 展平为普通 MP4
+├── mediamp4/            # MP4 元信息/时长解析
 ├── downloader/
 │   ├── manager.go       # 任务管理器：增删改查、批量操作、事件节流、持久化
 │   ├── task.go          # 单任务：分块、线程调度、读写解耦、暂停/继续/取消、断点续传
@@ -36,7 +54,8 @@
 │   └── limiter.go       # 令牌桶限速（全局 + 单任务）
 ├── tools/
 │   ├── bench/           # 真实网络测速工具（线程数 / 落盘与不落盘对照）
-│   └── diag/            # 多连接并发对照实验工具
+│   ├── diag/            # 多连接并发对照实验工具
+│   └── kernelcheck/     # 解析内核自检工具（检测/安装 yt-dlp、QuickJS、ffmpeg）
 └── frontend/            # 前端（Vite + 原生 JS）
     ├── index.html
     └── src/{main,api,store,details,dialogs,format}.js, style.css
@@ -87,6 +106,43 @@ cd frontend && npm install && npm test
 | 配置文件 | `%APPDATA%/GDM/config.json`（macOS: `~/Library/Application Support/GDM`，Linux: `~/.config/GDM`） |
 | 任务状态 | 同目录下 `state.json`（记录每个线程的已下载偏移，重启后可续传） |
 
+## YouTube 视频解析
+
+### 解析内核（与 yt-dlp 同样的安装方式）
+
+「选项 → YouTube → 安装解析内核」一次装齐三个组件，全部放在同一个内核目录（Windows 为 `%LOCALAPPDATA%\GDM\tools`，macOS / Linux 为 `~/GDM/tools`，界面不再提供修改）：
+
+| 组件 | 作用 | 来源 |
+| --- | --- | --- |
+| yt-dlp | 解析 YouTube 格式列表、签名直链 | GitHub Release |
+| QuickJS | yt-dlp 的 JS 运行时（解析签名/n 函数必需）；**仅在系统里找不到 node 时才下载** | GitHub Release |
+| ffmpeg | 把 2K/4K（VP9/AV1 的 WebM）与 Opus 音频合成为 MP4 | BtbN/FFmpeg-Builds（LGPL 构建） |
+
+下载全部走 **SHA256 校验 + 原子替换**（先写临时文件再改名），失败不会破坏已有内核。下载带**重试与 Range 断点续传**：弱网中断后自动接着下（服务端忽略 Range 时自动从头重来），整体超时 20 分钟。ffmpeg 属于**可选组件**：装不上也不影响 1080p 下载，只是用不了 2K/4K 与 Opus。
+
+**只补缺的**：点「一键安装解析内核」时先探测现状，已经装好且能正常运行的组件一律跳过、不再重复下载。因此「只缺 JS 运行时」时只会去下载 QuickJS，yt-dlp 与 ffmpeg 不会重下一遍（界面会列出被跳过的组件）。想强制换新版本，删掉内核目录里对应的文件后再点一次即可。
+
+**下载走代理**：GitHub 的 Release API 与附件链接统一加上 `https://v4.gh-proxy.org/` 前缀（国内直连 GitHub 经常超时）。代理不通（超时/限流）时会自动退回直连 GitHub 再试一次，因此代理挂了也不至于完全装不上。
+
+**JS 运行时**：优先用系统里的 `node`（其次 `deno`），检测到就直接用、不再下载 QuickJS；系统里都找不到时，才把 QuickJS 装到内核目录兜底。
+
+**ffmpeg**：无需手动指定路径，统一自动检测，查找顺序为 **内核目录 → 系统 PATH**；放在系统 PATH 里或内核目录里都能被识别。
+
+> 平台差异：Windows / Linux 提供自动安装（Windows x64 / arm64、Linux x64 / arm64）；BtbN 未发布 macOS 构建，macOS 下请用 Homebrew 等方式安装后放进系统 PATH。Windows 的 ffmpeg 包约 170MB，属一次性下载。
+
+### 画质与音质
+
+- 同一分辨率下按 **AV1 > VP9 > H.264** 优先选择，清晰度下拉框会直接标注编码（如 `2160p60 AV1`）。
+- H.264 + AAC 走**纯 Go remux** 快路径（不依赖 ffmpeg，视频流直接搬进 MP4）。
+- VP9/AV1 + Opus 走 **ffmpeg 合成链路**：整流下载视频流 → 取回音频流 → `-c copy` 转封装为 MP4；Opus 装进 MP4 兼容性差，因此只把音频转码为 AAC，视频流不重编码（画质无损）。
+- 能否看到 4K 还取决于 yt-dlp 的客户端与登录态：若最高画质低于 2160p，界面会提示追加 `--extractor-args "youtube:player_client=tv"`（配合 Cookie 可解锁 4K/VP9 档位）。
+
+### 自检
+
+```bash
+go run ./tools/kernelcheck   # 装到临时目录跑一遍真实安装与解析，并打印三个组件的版本与路径
+```
+
 ## 实现要点
 
 - **分块策略**：按线程数把文件均分为 N 个连续区间，每线程一个 goroutine，使用 `WriteAt` 并发写入同一文件；单线程失败不影响其他线程，整体状态在所有线程结束后判定。
@@ -124,3 +180,6 @@ cd frontend && npm install && npm test
 - 剪贴板监视在 Linux Wayland 环境下可能受权限限制，建议优先使用 X11。
 - 单个文件大小未知（服务端未返回 `Content-Length`）时只能单线程下载。
 - UPX 压缩不随构建启用，以避免杀软误报。
+- 解析内核（yt-dlp / QuickJS / ffmpeg）需要访问 GitHub Release 下载；网络不通时无法自动安装，需手动把文件放进内核目录（yt-dlp.exe、qjs.exe、ffmpeg.exe）。
+- macOS 没有可自动安装的 ffmpeg 构建（BtbN 未发布），需用系统包管理器安装后确保它在系统 PATH 里。
+- YouTube 是否放出 4K（2160p）档位由站点与客户端决定：需要 `--extractor-args "youtube:player_client=tv"`，部分视频还需登录 Cookie，否则最高只到 1080p/1440p。

@@ -119,6 +119,26 @@ export namespace config {
 	        this.removeOnDone = source["removeOnDone"];
 	    }
 	}
+	export class YoutubeConfig {
+	    toolsDir: string;
+	    preferredQuality: string;
+	    extraArgs: string;
+	    cookiesFile: string;
+	    ffmpegPath: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new YoutubeConfig(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.toolsDir = source["toolsDir"];
+	        this.preferredQuality = source["preferredQuality"];
+	        this.extraArgs = source["extraArgs"];
+	        this.cookiesFile = source["cookiesFile"];
+	        this.ffmpegPath = source["ffmpegPath"];
+	    }
+	}
 	export class ProxyConfig {
 	    type: string;
 	    protocol: string;
@@ -209,6 +229,7 @@ export namespace config {
 	    download: DownloadConfig;
 	    complete: CompleteConfig;
 	    proxy: ProxyConfig;
+	    youtube: YoutubeConfig;
 	
 	    static createFrom(source: any = {}) {
 	        return new Config(source);
@@ -221,6 +242,7 @@ export namespace config {
 	        this.download = this.convertValues(source["download"], DownloadConfig);
 	        this.complete = this.convertValues(source["complete"], CompleteConfig);
 	        this.proxy = this.convertValues(source["proxy"], ProxyConfig);
+	        this.youtube = this.convertValues(source["youtube"], YoutubeConfig);
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -241,6 +263,7 @@ export namespace config {
 		    return a;
 		}
 	}
+	
 	
 	
 	
@@ -578,6 +601,149 @@ export namespace models {
 	        this.password = source["password"];
 	        this.cookie = source["cookie"];
 	        this.referer = source["referer"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+
+}
+
+export namespace youtube {
+	
+	export class CookieStatus {
+	    path: string;
+	    exists: boolean;
+	    valid: boolean;
+	    count: number;
+	    message: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new CookieStatus(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.path = source["path"];
+	        this.exists = source["exists"];
+	        this.valid = source["valid"];
+	        this.count = source["count"];
+	        this.message = source["message"];
+	    }
+	}
+	export class Deps {
+	    toolsDir: string;
+	    ytDlpPath: string;
+	    ytDlpVersion: string;
+	    ytDlpReady: boolean;
+	    runtimePath: string;
+	    runtimeKind: string;
+	    runtimeVersion: string;
+	    runtimeReady: boolean;
+	    runtimeBundled: boolean;
+	    ffmpegPath: string;
+	    ffmpegVersion: string;
+	    ffmpegReady: boolean;
+	    proxy: string;
+	    ready: boolean;
+	    message: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new Deps(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.toolsDir = source["toolsDir"];
+	        this.ytDlpPath = source["ytDlpPath"];
+	        this.ytDlpVersion = source["ytDlpVersion"];
+	        this.ytDlpReady = source["ytDlpReady"];
+	        this.runtimePath = source["runtimePath"];
+	        this.runtimeKind = source["runtimeKind"];
+	        this.runtimeVersion = source["runtimeVersion"];
+	        this.runtimeReady = source["runtimeReady"];
+	        this.runtimeBundled = source["runtimeBundled"];
+	        this.ffmpegPath = source["ffmpegPath"];
+	        this.ffmpegVersion = source["ffmpegVersion"];
+	        this.ffmpegReady = source["ffmpegReady"];
+	        this.proxy = source["proxy"];
+	        this.ready = source["ready"];
+	        this.message = source["message"];
+	    }
+	}
+	export class Quality {
+	    label: string;
+	    height: number;
+	    fps: number;
+	    videoId: string;
+	    audioId: string;
+	    size: number;
+	    vCodec: string;
+	    aCodec: string;
+	    ext: string;
+	    audioExt?: string;
+	    codec?: string;
+	    needsFfmpeg?: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new Quality(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.label = source["label"];
+	        this.height = source["height"];
+	        this.fps = source["fps"];
+	        this.videoId = source["videoId"];
+	        this.audioId = source["audioId"];
+	        this.size = source["size"];
+	        this.vCodec = source["vCodec"];
+	        this.aCodec = source["aCodec"];
+	        this.ext = source["ext"];
+	        this.audioExt = source["audioExt"];
+	        this.codec = source["codec"];
+	        this.needsFfmpeg = source["needsFfmpeg"];
+	    }
+	}
+	export class Info {
+	    id: string;
+	    title: string;
+	    duration: number;
+	    uploader: string;
+	    thumbnail: string;
+	    webpageUrl: string;
+	    qualities: Quality[];
+	    audioOnly?: Quality;
+	
+	    static createFrom(source: any = {}) {
+	        return new Info(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.title = source["title"];
+	        this.duration = source["duration"];
+	        this.uploader = source["uploader"];
+	        this.thumbnail = source["thumbnail"];
+	        this.webpageUrl = source["webpageUrl"];
+	        this.qualities = this.convertValues(source["qualities"], Quality);
+	        this.audioOnly = this.convertValues(source["audioOnly"], Quality);
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {

@@ -1,6 +1,8 @@
 # 构建产物
 build/bin/
 frontend/dist/
+GDM.exe
+GDM
 
 # 依赖
 node_modules/

@@ -200,7 +200,6 @@
                     <span class="field-label">地址</span>
                     <input type="text" id="nt-url" placeholder="https://example.com/file.zip" autocomplete="off"/>
                 </label>
-                <div class="field-error" id="nt-error"></div>
                 <details class="auth" id="nt-auth">
                     <summary>使用授权（用户名/密码、Cookie、Referer）</summary>
                     <label class="field"><span class="field-label">用户名</span><input type="text" id="nt-user" autocomplete="off"/></label>
@@ -208,6 +207,7 @@
                     <label class="field"><span class="field-label">Cookie</span><input type="text" id="nt-cookie" autocomplete="off"/></label>
                     <label class="field"><span class="field-label">Referer</span><input type="text" id="nt-referer" autocomplete="off"/></label>
                 </details>
+                <div class="field-error" id="nt-error"></div>
             </div>
 
             <!-- Bilibili -->
@@ -243,7 +243,31 @@
 
             <!-- YouTube -->
             <div class="nt-page" data-npage="youtube">
-                <p class="hint">YouTube 支持正在开发中，敬请期待。</p>
+                <label class="field">
+                    <span class="field-label">视频链接 / 视频 ID</span>
+                    <input type="text" id="yt-url" placeholder="https://www.youtube.com/watch?v=… 或 11 位视频 ID" autocomplete="off"/>
+                </label>
+                <div class="btn-row">
+                    <button class="btn normal" id="yt-parse">解析</button>
+                    <div class="btn-spacer"></div>
+                    <span class="yt-kernel" id="yt-kernel"></span>
+                </div>
+                <div class="field-error" id="yt-error"></div>
+
+                <div class="yt-result hidden" id="yt-result">
+                    <div class="yt-head">
+                        <img class="yt-cover" id="yt-cover" alt="封面" referrerpolicy="no-referrer"/>
+                        <div class="yt-meta">
+                            <div class="yt-title" id="yt-title"></div>
+                            <div class="yt-sub" id="yt-sub"></div>
+                        </div>
+                    </div>
+                    <div class="yt-row">
+                        <label class="field inline"><span class="field-label">清晰度</span>
+                            <select id="yt-quality"></select></label>
+                    </div>
+                    <p class="hint" id="yt-hint"></p>
+                </div>
             </div>
         </div>
         <div class="modal-foot">
@@ -308,6 +332,7 @@
                 <button class="tab" data-otab="download">下载</button>
                 <button class="tab" data-otab="complete">完成</button>
                 <button class="tab" data-otab="proxy">代理</button>
+                <button class="tab" data-otab="kernel">解析内核</button>
             </div>
 
             <div class="opt-page active" data-opage="general">
@@ -336,8 +361,13 @@
                 <p class="hint">全局限速对所有下载任务生效，0 表示不限速；单个任务可在任务详情的「速度限制」中单独限速。</p>
                 <label class="field"><span class="field-label">用户代理 UA</span>
                     <input type="text" id="opt-ua"/></label>
-                <label class="field"><span class="field-label">保存位置</span>
-                    <input type="text" id="opt-save-path" readonly/><button class="btn small" id="opt-save-browse">浏览…</button></label>
+                <div class="field-stack">
+                    <label class="field-label" for="opt-save-path">保存位置</label>
+                    <div class="fi-val">
+                        <input type="text" id="opt-save-path" readonly/>
+                        <button class="btn normal" id="opt-save-browse">···</button>
+                    </div>
+                </div>
                 <label class="switch"><input type="checkbox" id="opt-auto-category"/><span></span>自动分类到子文件夹</label>
             </div>
 
@@ -370,6 +400,32 @@
                     <label class="field inline"><span class="field-label">密码</span><input type="password" id="opt-proxy-pass"/></label>
                 </div>
                 <div id="proxy-status" class="proxy-status"></div>
+            </div>
+
+            <!-- 解析内核（YouTube 解析所需的一次性组件） -->
+            <div class="opt-page" data-opage="kernel">
+                <div class="kernel-status" id="kernel-status">正在检测解析内核…</div>
+                <div class="kernel-list" id="kernel-list"></div>
+                <div class="btn-row kernel-actions">
+                    <button class="btn normal" id="opt-yt-install">一键安装解析内核</button>
+                    <div class="btn-spacer"></div>
+                    <span class="kernel-size" id="kernel-size"></span>
+                    <span class="kernel-msg hidden" id="kernel-msg"></span>
+                </div>
+                <div class="kernel-progress hidden" id="kernel-progress">
+                    <div class="progress"><div class="progress-bar" id="kernel-bar"></div></div>
+                </div>
+                <div class="field-stack">
+                    <label class="field-label" for="opt-yt-cookies">Cookie 文件</label>
+                    <div class="fi-val">
+                        <input type="text" id="opt-yt-cookies" placeholder="留空不使用 Cookie"/>
+                        <button class="btn normal" id="opt-yt-cookies-browse">···</button>
+                    </div>
+                </div>
+                <p class="hint" id="opt-yt-cookies-hint"></p>
+                <label class="field"><span class="field-label">yt-dlp 额外参数</span>
+                    <input type="text" id="opt-yt-args" placeholder="--merge-output-format mp4 --retries 5"/></label>
+                <p class="hint">下载 YouTube 视频需安装解析内核yt-dlp、JS 运行时、ffmpeg；YouTube因安全性要求需要使用扩展程序 “Get cookies.txt LOCALLY” 导出 cookies.txt文件并在系统指定该文件；额外参数按空格分隔透传 yt-dlp。</p>
             </div>
         </div>
         <div class="modal-foot">

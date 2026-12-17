@@ -55,7 +55,11 @@ type Options struct {
 	// 文件头里声明的信息需要与远端数据在下载完成后做一次本地对齐
 	// （例如修正分片 MP4 的轨道号），否则播放器无法正确解析。
 	// 回调返回错误会让任务标记为失败，文件仍然保留。
-	PostProcess func(path string) error
+	//
+	// report 用于汇报修复过程的进度（例如「正在合成 MP4…」）。
+	// 返回的路径是修复后的最终文件路径：与传入路径不同的话，
+	// 任务的文件名与大小会按新文件更新（例如 ffmpeg 合成出的 MP4）。
+	PostProcess func(path string, report func(string)) (string, error)
 }
 
 // segment 表示一个工作线程（一条独立连接）。
@@ -175,6 +179,13 @@ type Task struct {
 	// failMu 保护 failures
 	failMu   sync.Mutex
 	failures []string
+
+	// postStates 后处理开始前各线程的状态快照。
+	//
+	// 后处理（本地修复 / ffmpeg 封装）期间，界面上会把线程提示换成
+	// 「正在用 ffmpeg 封装 WebM…」这类文案，结束后必须还原，
+	// 否则任务早已完成，界面却还挂着进行中的提示，看着像卡死。
+	postStates []threadState
 
 	// urlMu 保护地址刷新，避免多线程同时触发重复的重新解析
 	urlMu sync.Mutex
@@ -396,6 +407,102 @@ func (t *Task) FilePath() string {
 	t.mu.RLock()
 	defer t.mu.RUnlock()
 	return filepath.Join(t.model.SavePath, t.model.FileName)
+}
+
+// threadState 线程状态快照
+type threadState struct {
+	status  string
+	message string
+}
+
+// reportPostProcess 汇报下载后处理（本地修复 / ffmpeg 合成）阶段的状态。
+//
+// 合成 MP4 之类的步骤可能跑上几十秒，期间任务状态还是「下载中」，
+// 这里把各线程的提示换成当前正在做的事，避免界面看起来像卡住了。
+func (t *Task) reportPostProcess(msg string) {
+	t.mu.RLock()
+	segs := append([]*segment(nil), t.segs...)
+	t.mu.RUnlock()
+	for _, s := range segs {
+		s.setStatus(models.ThreadReceiving, msg)
+	}
+	if t.OnProgress != nil {
+		t.OnProgress(t.Snapshot())
+	}
+}
+
+// beginPostProcess 记录后处理开始前的线程状态，供结束后还原。
+func (t *Task) beginPostProcess() {
+	t.mu.RLock()
+	segs := append([]*segment(nil), t.segs...)
+	t.mu.RUnlock()
+
+	states := make([]threadState, len(segs))
+	for i, s := range segs {
+		s.mu.Lock()
+		states[i] = threadState{status: s.status, message: s.message}
+		s.mu.Unlock()
+	}
+	t.mu.Lock()
+	t.postStates = states
+	t.mu.Unlock()
+}
+
+// endPostProcess 还原后处理前的线程状态。
+//
+// 不还原的话，任务明明已经完成，界面上却还显示
+// 「正在接收数据-正在用 ffmpeg 封装 WebM…」，看着像卡死。
+func (t *Task) endPostProcess() {
+	t.mu.Lock()
+	states := t.postStates
+	t.postStates = nil
+	t.mu.Unlock()
+	if len(states) == 0 {
+		return
+	}
+	t.mu.RLock()
+	segs := append([]*segment(nil), t.segs...)
+	t.mu.RUnlock()
+	for i, s := range segs {
+		if i >= len(states) {
+			break
+		}
+		s.setStatus(states[i].status, states[i].message)
+	}
+}
+
+// applyFinalPath 记录后处理阶段产出的新文件。
+//
+// 例如用 ffmpeg 把 webm 视频流合上音频：文件名可能不变，但大小变了，
+// 任务模型要跟着更新，否则列表里显示的还是旧文件名与旧大小。
+func (t *Task) applyFinalPath(finalPath string) {
+	var size int64
+	if info, err := os.Stat(finalPath); err == nil {
+		size = info.Size()
+	}
+	t.mu.Lock()
+	t.model.FileName = filepath.Base(finalPath)
+	if size > 0 {
+		t.model.TotalSize = size
+		t.model.Downloaded = size
+	}
+	t.mu.Unlock()
+
+	// 进度显示取的是「网络收到的字节数」（downloadedBytes），
+	// 它只统计下载引擎收到的数据，不含后处理补进去的音频流。
+	// 这里把历史最大值一并抬到新大小，否则合成完成后进度会永远
+	// 停在 98% 之类的位置（322.4MB / 326.2MB），看着像没下完。
+	if size > 0 {
+		for {
+			peak := atomic.LoadInt64(&t.maxDownloaded)
+			if size <= peak {
+				break
+			}
+			if atomic.CompareAndSwapInt64(&t.maxDownloaded, peak, size) {
+				break
+			}
+		}
+	}
 }
 
 // Snapshot 返回任务当前状态快照
@@ -941,18 +1048,29 @@ func (t *Task) finish() {
 	}
 	t.mu.Unlock()
 
-	// 下载完成后的本地修正（例如分片 MP4 的轨道号）。
+	// 下载完成后的本地修正（例如分片 MP4 的轨道号、ffmpeg 合成 MP4）。
 	//
 	// 放在状态更新之后、通知完成之前：修正失败要让任务转为失败，
 	// 否则用户会拿到一个播不出声音的文件，却以为下载一切正常。
 	if allDone && t.opts.PostProcess != nil {
-		if err := t.opts.PostProcess(t.FilePath()); err != nil {
+		// 先记下各线程原本的状态：后处理期间界面上会显示
+		// 「正在用 ffmpeg 封装 WebM…」之类的提示，结束后要还原，
+		// 否则任务早已完成，界面却还挂着进行中的提示，看着像卡死。
+		t.beginPostProcess()
+		finalPath, err := t.opts.PostProcess(t.FilePath(), t.reportPostProcess)
+		t.endPostProcess()
+		if err != nil {
 			t.mu.Lock()
 			t.state = stateFailed
 			t.model.Status = models.StatusFailed
 			t.model.Error = "文件修复失败：" + err.Error()
 			t.mu.Unlock()
 			allDone = false
+		} else if finalPath != "" {
+			// 修复后的文件可能换了名字（例如 ffmpeg 合成的 MP4），
+			// 也可能只是原地补全（例如给 WebM 视频流合上音频，路径不变但变大了），
+			// 任务模型都要跟着更新，否则列表里显示的还是旧文件名与旧大小。
+			t.applyFinalPath(finalPath)
 		}
 	}
 

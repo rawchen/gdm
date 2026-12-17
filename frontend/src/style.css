@@ -700,7 +700,7 @@ button, input, select {
 
 .opt-page {
     display: none;
-    min-height: 320px;
+    min-height: 430px;
 }
 
 .opt-page.active {
@@ -775,8 +775,10 @@ button, input, select {
 }
 
 .progress-text {
-    width: 46px;
+    flex: 0 0 auto;
+    min-width: 46px;
     text-align: right;
+    white-space: nowrap;
     color: var(--text-dim);
 }
 
@@ -914,6 +916,19 @@ button, input, select {
     color: var(--text-dim);
     font-size: 11px;
     margin: -4px 0 14px;
+}
+
+/* Cookie 文件等可自检项的实时状态 */
+.hint.ok {
+    color: var(--ok);
+}
+
+.hint.warn {
+    color: var(--warn);
+}
+
+.hint.err {
+    color: var(--err);
 }
 
 .switch {
@@ -1062,6 +1077,17 @@ input[type="text"]:focus, input[type="password"]:focus, input[type="number"]:foc
     width: 160px;
 }
 
+/* 标题独占一行，输入框与浏览按钮在下一行同行 */
+.field-stack {
+    display: block;
+    margin-bottom: 12px;
+}
+
+.field-stack > .field-label {
+    display: block;
+    margin-bottom: 6px;
+}
+
 .field-error {
     color: var(--err);
     font-size: 12px;
@@ -1107,6 +1133,16 @@ input[type="text"]:focus, input[type="password"]:focus, input[type="number"]:foc
 
 .fi-val input {
     flex: 1;
+}
+
+/* 输入框与「浏览」按钮同行且同高：字号与内边距与输入框保持一致 */
+.fi-val .btn {
+    flex: 0 0 auto;
+    font-size: 13px;
+    padding: 7px 12px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
 }
 
 /* 提示信息，例如画质被服务端降级 */
@@ -1337,6 +1373,187 @@ input[type="text"]:focus, input[type="password"]:focus, input[type="number"]:foc
 
 .bili-row .field.inline select {
     width: 100%;
+}
+
+/* ============ YouTube ============ */
+/* 新建任务页的内核状态角标 */
+.yt-kernel {
+    font-size: 12px;
+    color: var(--text-dim);
+    cursor: pointer;
+    user-select: none;
+    padding: 3px 8px;
+    border-radius: 5px;
+    transition: background 0.15s, color 0.15s;
+}
+
+.yt-kernel:hover {
+    background: var(--surface-tint);
+    color: var(--text);
+}
+
+.yt-kernel.ready {
+    color: var(--ok-soft-fg);
+}
+
+.yt-kernel.missing {
+    color: var(--warn-soft-fg);
+}
+
+/* 解析结果 */
+.yt-result {
+    margin-top: 14px;
+    padding-top: 14px;
+    border-top: 1px solid var(--line);
+}
+
+.yt-head {
+    display: flex;
+    gap: 12px;
+    align-items: flex-start;
+}
+
+.yt-cover {
+    width: 120px;
+    aspect-ratio: 16 / 9;
+    object-fit: cover;
+    border-radius: 6px;
+    background: var(--surface-tint);
+    flex: 0 0 120px;
+}
+
+.yt-meta {
+    flex: 1;
+    min-width: 0;
+}
+
+.yt-title {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text);
+    line-height: 1.5;
+    word-break: break-word;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+}
+
+.yt-sub {
+    margin-top: 4px;
+    font-size: 12px;
+    color: var(--text-dim);
+}
+
+.yt-row {
+    margin-top: 12px;
+}
+
+.yt-row .field.inline select {
+    width: 100%;
+}
+
+/* ============ 解析内核 ============ */
+.kernel-status {
+    margin: 12px 0 2px;
+    padding: 9px 11px;
+    border-radius: 6px;
+    font-size: 12px;
+    line-height: 1.55;
+    color: var(--text-dim);
+    background: var(--surface-tint);
+}
+
+.kernel-status.ok {
+    color: var(--ok-soft-fg);
+    background: var(--ok-soft-bg);
+}
+
+.kernel-status.warn {
+    color: var(--warn-soft-fg);
+    background: var(--warn-soft-bg);
+}
+
+.kernel-list {
+    margin: 10px 0 4px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.kernel-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 7px 11px;
+    border-radius: 6px;
+    font-size: 12px;
+    background: var(--surface-tint);
+}
+
+.kernel-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    flex: 0 0 7px;
+    background: var(--text-dim);
+}
+
+.kernel-item.ok .kernel-dot {
+    background: var(--ok);
+}
+
+.kernel-item.missing .kernel-dot {
+    background: var(--warn);
+}
+
+.kernel-name {
+    color: var(--text);
+    font-weight: 500;
+}
+
+.kernel-detail {
+    margin-left: auto;
+    color: var(--text-dim);
+    text-align: right;
+    word-break: break-all;
+}
+
+.kernel-size {
+    font-size: 12px;
+    color: var(--text-dim);
+}
+
+/* 内核页：安装按钮行与下方「内核目录」等字段之间留出间距 */
+.kernel-actions {
+    margin-bottom: 16px;
+}
+
+.kernel-progress {
+    margin: 10px 0 4px;
+}
+
+.kernel-progress .progress-text {
+    width: auto;
+    margin-top: 6px;
+    font-size: 12px;
+    text-align: left;
+    white-space: normal;
+    color: var(--text-dim);
+    word-break: break-word;
+    overflow-wrap: anywhere;
+}
+
+/* 内核安装提示：贴在「一键安装解析内核」按钮右侧的同一行，最右对齐 */
+.kernel-msg {
+    flex: 0 1 auto;
+    max-width: 70%;
+    font-size: 12px;
+    color: var(--text-dim);
+    text-align: right;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
 }
 
 /* ============ 扫码登录 ============ */

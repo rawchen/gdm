@@ -18,6 +18,7 @@ import (
 	"GDM/hiddenexec"
 	"GDM/models"
 	"GDM/store"
+	"GDM/youtube"
 )
 
 // App Wails 绑定层，向前端暴露所有可用操作
@@ -63,6 +64,8 @@ func (a *App) startup(ctx context.Context) {
 	a.manager.Load()
 	// 注册 B 站下载地址重签发器（下载地址带时效签名，过期后需重新签发）
 	a.registerBiliResolver()
+	// 注册 YouTube 下载地址重签发器（直链同样带时效签名）
+	a.registerYoutubeResolver()
 
 	if cfg.General.MonitorClipboard {
 		_ = a.StartClipboardMonitor()
@@ -129,6 +132,12 @@ func (a *App) AddTask(req models.TaskRequest) (*models.Task, error) {
 	if req.Info.Resolver == bilibili.ResolverName {
 		opts.RequestOptions.UserAgent = bilibili.DefaultUA
 		opts.RequestOptions.Referer = bilibili.Referer
+	}
+	// GoogleVideo 的 CDN 对非浏览器 UA 会限速甚至拒绝，
+	// 同样固定使用浏览器 UA 与站点 Referer。
+	if req.Info.Resolver == youtube.ResolverName {
+		opts.RequestOptions.UserAgent = youtube.UA
+		opts.RequestOptions.Referer = youtube.Referer
 	}
 	task, err := a.manager.Add(&req.Info, opts, req.Category, req.SavePath)
 	if err != nil {
@@ -284,6 +293,24 @@ func (a *App) SelectFile(title, defaultDir string) (string, error) {
 	return wruntime.OpenFileDialog(a.ctx, wruntime.OpenDialogOptions{
 		Title:            title,
 		DefaultDirectory: defaultDir,
+	})
+}
+
+// SelectCookieFile 选择 Cookie 文件。
+//
+// 单独开一个方法，而不是给 SelectFile 加过滤条件，
+// 是为了不动已有的调用方（Wails 绑定也就不用重新生成）。
+func (a *App) SelectCookieFile(defaultDir string) (string, error) {
+	if a.ctx == nil {
+		return "", fmt.Errorf("应用未就绪")
+	}
+	return wruntime.OpenFileDialog(a.ctx, wruntime.OpenDialogOptions{
+		Title:            "选择 Cookie 文件",
+		DefaultDirectory: defaultDir,
+		Filters: []wruntime.FileFilter{
+			{DisplayName: "Cookie 文件 (*.txt)", Pattern: "*.txt"},
+			{DisplayName: "所有文件 (*.*)", Pattern: "*.*"},
+		},
 	})
 }
 

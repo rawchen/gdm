@@ -37,7 +37,7 @@ func configDir() string {
 }
 
 type stateFile struct {
-	Version int           `json:"version"`
+	Version int            `json:"version"`
 	Tasks   []*models.Task `json:"tasks"`
 }
 
