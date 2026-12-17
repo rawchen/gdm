@@ -167,7 +167,15 @@ func MergeFFmpeg(ctx context.Context, d *Deps, client *http.Client, ffmpegPath, 
 			// 音频流只有几 MB，但 CDN 连接可能半开不动。
 			// 给一个明确超时，避免任务永远停在「正在下载音频流」。
 			dlCtx, cancel := context.WithTimeout(ctx, audioDownloadTimeout)
-			err = downloadToFile(dlCtx, client, audioURL, audioPath, UA)
+			// 分段并行下载：整文件 GET 会被 CDN 限速到几十 KB/s，
+			// 而带 Range 的分段请求能到 MB/s（详见 downloadAudioStream）。
+			err = downloadAudioStream(dlCtx, client, audioURL, audioPath, UA, spec.AudioSize, func(done, total int64) {
+				if report == nil || total <= 0 {
+					return
+				}
+				report(fmt.Sprintf("正在下载音频流（%.1f MB）… %.0f%%",
+					float64(total)/(1024*1024), float64(done)*100/float64(total)))
+			})
 			cancel()
 			if err == nil {
 				lastErr = nil
@@ -233,6 +241,7 @@ func downloadToFile(ctx context.Context, client *http.Client, url, dst, ua strin
 	if ua != "" {
 		req.Header.Set("User-Agent", ua)
 	}
+	req.Header.Set("Referer", Referer)
 	resp, err := client.Do(req)
 	if err != nil {
 		return err

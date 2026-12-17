@@ -19,7 +19,7 @@ func main() {
 
 	err := wails.Run(&options.App{
 		Title:     "GDM",
-		Width:     1200,
+		Width:     1400,
 		Height:    850,
 		MinWidth:  920,
 		MinHeight: 560,
